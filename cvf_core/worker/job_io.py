@@ -72,7 +72,7 @@ def _write_job_log(
         "job_id": job_id,
         "level": level,
         "event": event,
-        "source": "sam2-tracking-worker",
+        "source": "tracking-worker",
         "message": line,
     }
     print(f"[{record['timestamp']}] [{job_id}] [{level}] {line}", flush=True)
@@ -93,15 +93,15 @@ VIDEO_CACHE_DIR = Path(
 
 @lru_cache(maxsize=1)
 def _blob_client():
-    from sam2_api.blob import build_blob_client
-    from sam2_api.config import load_settings
+    from tracking_api.blob import build_blob_client
+    from tracking_api.config import load_settings
 
     return build_blob_client(load_settings())
 
 
 def _publish_dataset(request: dict, job_id: str, log_file: Path) -> None:
-    from sam2_api.blob import StagingArea, keys
-    from sam2_api.config import load_settings
+    from tracking_api.blob import StagingArea, keys
+    from tracking_api.config import load_settings
 
     settings = load_settings()
     container = request.get("dataset_container") or settings.blob.dataset_container
@@ -126,7 +126,7 @@ def _resolve_video_local(request: dict, job_id: str, log_file: Path) -> str:
 
     The video is downloaded from Blob Storage to a disposable local cache.
     """
-    from sam2_api.config import load_settings
+    from tracking_api.config import load_settings
 
     video_key = request.get("video_key")
     key_path = PurePosixPath(str(video_key or ""))
@@ -303,8 +303,8 @@ def _run_reanchor_job(request: dict, job_id: str, result_file: Path, log_file: P
     # Resolve the video to a local file (download from blob when keyed).
     dataset_job_id = str(request["dataset_job_id"])
     video_path = _resolve_video_local(request, dataset_job_id, log_file)
-    from sam2_api.blob import StagingArea, keys
-    from sam2_api.config import load_settings
+    from tracking_api.blob import StagingArea, keys
+    from tracking_api.config import load_settings
 
     settings = load_settings()
     dataset_dir = Path(request["output_dir"])
