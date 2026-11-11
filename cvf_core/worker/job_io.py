@@ -185,9 +185,8 @@ def run_job(job_file: Path) -> None:
             (JOBS_DIR / f"{job_id}.running").unlink(missing_ok=True)
         return
 
-    # Check if job has been stopped (by checking if the .job.json file still exists)
-    # This would be true only if there was a stop request that removed it from jobs_storage
-    # We're going to check for this by monitoring for a special signal or flag
+    # Cancellation is signalled by the API touching the ``{job_id}.stop`` file
+    # (checked per-frame below); the request file is unlinked on completion.
     # Resolve the video to a local file (download from blob when keyed).
     local_video_path = _resolve_video_local(request, job_id, log_file)
     with tempfile.TemporaryDirectory(prefix=f"sam2-{job_id}-") as temp_dir:
