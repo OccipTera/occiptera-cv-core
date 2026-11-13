@@ -29,6 +29,13 @@ def _stop_file(job_id: str) -> Path:
     return JOBS_DIR / f"{job_id}.stop"
 
 
+def _write_atomic(path: Path, text: str) -> None:
+    """Write so the API poller sees either no file or the complete file."""
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)
+
+
 def _result_file(job_id: str) -> Path:
     return JOBS_DIR / f"{job_id}.result.json"
 
@@ -112,13 +119,13 @@ def _abandon_jobs_from_previous_run() -> None:
             "job.failed",
             "Job abandoned because the tracking service restarted before it completed.",
         )
-        _result_file(job_id).write_text(
+        _write_atomic(
+            _result_file(job_id),
             json.dumps({
                 "returncode": 130,
                 "stdout": "",
                 "stderr": "Job abandoned after tracking service restart",
             }),
-            encoding="utf-8",
         )
         job_file.unlink(missing_ok=True)
         (JOBS_DIR / f"{job_id}.running").unlink(missing_ok=True)
@@ -451,11 +458,11 @@ def run_job(job_file: Path) -> None:
     )
 
     # Create result file
-    result_file.write_text(json.dumps({
+    _write_atomic(result_file, json.dumps({
         "returncode": process.returncode,
         "stdout": "\n".join(output_lines),
         "stderr": "",
-    }), encoding="utf-8")
+    }))
 
     # A job file is a one-shot queue entry. Never leave it available for retry.
     job_file.unlink(missing_ok=True)
@@ -585,9 +592,9 @@ def _run_reanchor_job(request: dict, job_id: str, result_file: Path, log_file: P
             else:
                 shutil.rmtree(dataset_dir, ignore_errors=True)
 
-    result_file.write_text(
+    _write_atomic(
+        result_file,
         json.dumps({"returncode": returncode, "stdout": "\n".join(output_lines), "stderr": stderr}),
-        encoding="utf-8",
     )
     reanchor_meta: dict = {}
     if returncode:
@@ -639,9 +646,9 @@ def main() -> None:
                     nats_event="job.failed",
                     error_category="unknown",
                 )
-                _result_file(job_id).write_text(
+                _write_atomic(
+                    _result_file(job_id),
                     json.dumps({"returncode": 1, "stdout": "", "stderr": str(exc)}),
-                    encoding="utf-8",
                 )
                 job_file.unlink(missing_ok=True)
                 (JOBS_DIR / f"{job_id}.running").unlink(missing_ok=True)
