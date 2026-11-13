@@ -62,8 +62,15 @@ def _resolve_config(provider: AuthConfigProvider) -> AuthConfig:
     return provider
 
 
+# Docs paths (exact match — a prefix match would also expose e.g. "/docsx").
+# Services only mount these when their docs are enabled; otherwise they 404.
+_DOCS_ROUTES: frozenset[str] = frozenset(
+    {"/docs", "/docs/oauth2-redirect", "/redoc", "/openapi.json"}
+)
+
+
 def _is_public(path: str, public_routes: frozenset[str]) -> bool:
-    return path in public_routes or path.startswith("/docs") or path.startswith("/openapi")
+    return path in public_routes or path in _DOCS_ROUTES
 
 
 class AuthPipelineMiddleware(BaseHTTPMiddleware):
