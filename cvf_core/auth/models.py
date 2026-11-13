@@ -1,11 +1,11 @@
 """Shared identity models (plan CENTRALIZED-LOGGING-PLAN.md — service split).
 
-Moved out of ``tracking_api.models`` so that every backend service (the
+Moved out of ``foundry_api.models`` so that every backend service (the
 Tracking API, the Log Gateway, the Log Archiver) can authenticate and
 resolve users through the same types without importing each other.
 
 These are plain dataclasses with no storage dependency: persistence
-mappings live in each service (``tracking_api.storage.entities``).
+mappings live in each service (``foundry_api.storage.entities``).
 """
 
 from __future__ import annotations

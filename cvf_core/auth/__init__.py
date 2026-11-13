@@ -1,6 +1,6 @@
 """auth_core — the shared authentication pipeline for every backend service.
 
-Moved out of ``tracking_api.auth`` so the Tracking API, the Log Gateway and
+Moved out of ``foundry_api.auth`` so the Tracking API, the Log Gateway and
 the Log Archiver all authenticate with the exact same code (plan
 CENTRALIZED-LOGGING-PLAN.md — service split):
 

@@ -40,7 +40,7 @@ class AuthConfig:
     """The auth-relevant configuration, as plain values.
 
     Services map their own settings object onto this (e.g.
-    ``tracking_api.config.AuthSettings.to_auth_config()``).
+    ``foundry_api.config.AuthSettings.to_auth_config()``).
     """
 
     mode: str  # "disabled" | "oidc"
