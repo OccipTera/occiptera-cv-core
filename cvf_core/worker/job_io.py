@@ -1,4 +1,5 @@
 import json
+from collections import deque
 from datetime import datetime, timezone
 import subprocess
 import sys
@@ -22,6 +23,7 @@ WORKER_LOG_SERVICE = "tracking-worker"
 SERVICE_DIR = Path(__file__).resolve().parent
 WORKER_DIR = SERVICE_DIR.parent
 JOBS_DIR = jobs_dir()
+MAX_CAPTURED_OUTPUT_LINES = 200
 
 
 def _stop_file(job_id: str) -> Path:
@@ -366,7 +368,9 @@ def run_job(job_file: Path) -> None:
             signal.signal(signal.SIGTERM, signal_handler)
             signal.signal(signal.SIGINT, signal_handler)
 
-            output_lines: list[str] = []
+            # Only the tail is kept: it ends up in result.json, and an hours-long
+            # run prints one line per frame.
+            output_lines: deque[str] = deque(maxlen=MAX_CAPTURED_OUTPUT_LINES)
             mapper = WorkerEventMapper()
             seq = 0
             assert process.stdout is not None
