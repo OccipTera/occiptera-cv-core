@@ -11,6 +11,7 @@ from functools import lru_cache
 from pathlib import Path
 from pathlib import PurePosixPath
 
+from workers.envconfig import env_flag, jobs_dir
 from common_logging.worker_log import WorkerEventMapper, get_worker_publisher
 
 WORKER_LOG_SERVICE = "tracking-worker"
@@ -20,9 +21,7 @@ WORKER_LOG_SERVICE = "tracking-worker"
 # local default jobs dir) is two levels up.
 SERVICE_DIR = Path(__file__).resolve().parent
 WORKER_DIR = SERVICE_DIR.parent
-JOBS_DIR = Path(
-    os.environ.get("TRACKING_JOBS_DIR", str(SERVICE_DIR.parent.parent / "tracking_jobs"))
-)
+JOBS_DIR = jobs_dir()
 
 
 def _stop_file(job_id: str) -> Path:
@@ -617,7 +616,7 @@ def main() -> None:
     # disabled or unreachable, logging degrades to the JSONL fallback.
     get_worker_publisher(
         WORKER_LOG_SERVICE,
-        enabled=os.environ.get("LOG_NATS_ENABLED", "true").strip().lower() != "false",
+        enabled=env_flag("LOG_NATS_ENABLED", True),
     )
     _abandon_jobs_from_previous_run()
     while True:
