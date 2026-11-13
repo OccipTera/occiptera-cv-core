@@ -4,7 +4,7 @@
 
 Environment: ``WORKER_API_URL``, ``WORKER_SHARED_SECRET``,
 ``AZURE_QUEUE_CONNECTION_STRING`` (or ``AZURE_QUEUE_ACCOUNT_URL``),
-``WORKER_QUEUES`` (comma list, default ``jobs-tracking``) and ``WORKER_MODE``
+``WORKER_QUEUES`` (comma list, default ``jobs-tracking,jobs-reanchor``) and ``WORKER_MODE``
 (``loop`` keeps polling; ``single`` handles one message and exits).
 """
 
@@ -46,12 +46,22 @@ def build_runner() -> Runner:
         credential=credential,
         prefix=tunables.dispatch_queue_prefix,
     )
-    queues = [q.strip() for q in os.environ.get("WORKER_QUEUES", "jobs-tracking").split(",") if q.strip()]
+    queues = [q.strip() for q in os.environ.get("WORKER_QUEUES", "jobs-tracking,jobs-reanchor").split(",") if q.strip()]
     queue.ensure_queues(queues + [q + "-poison" for q in queues])
 
-    from workers.handlers.tracking import run_tracking
+    # Register only the handlers whose queues this worker consumes: the
+    # tracking image carries SAM 2, the training image carries Ultralytics.
+    handlers = {}
+    if {"jobs-tracking", "jobs-reanchor"} & set(queues):
+        from workers.handlers.reanchor import run_reanchor
+        from workers.handlers.tracking import run_tracking
 
-    handlers = {JobKind.TRACKING_RUN: run_tracking}
+        handlers[JobKind.TRACKING_RUN] = run_tracking
+        handlers[JobKind.REANCHOR_RUN] = run_reanchor
+    if "jobs-training" in queues:
+        from workers.handlers.training import run_training
+
+        handlers[JobKind.TRAINING_RUN] = run_training
     config = RunnerConfig(
         lease_seconds=tunables.dispatch_lease_seconds,
         heartbeat_seconds=tunables.dispatch_heartbeat_seconds,

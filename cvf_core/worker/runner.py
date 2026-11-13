@@ -78,7 +78,8 @@ class HttpWorkerApi:
     def heartbeat(self, job_id, attempt_id, worker_id, **progress):
         body = {"workerId": worker_id}
         for key, wire in (("stage", "stage"), ("progress", "progress"),
-                          ("current_frame", "currentFrame"), ("total_frames", "totalFrames")):
+                          ("current_frame", "currentFrame"), ("total_frames", "totalFrames"),
+                          ("details", "details")):
             if progress.get(key) not in (None, ""):
                 body[wire] = progress[key]
         return self._post(job_id, attempt_id, "heartbeat", body)
@@ -105,13 +106,15 @@ class RunContext:
     _lock: threading.Lock = field(default_factory=threading.Lock)
 
     def report(self, stage: str = "", progress: float | None = None,
-               current_frame: int | None = None, total_frames: int | None = None) -> None:
+               current_frame: int | None = None, total_frames: int | None = None,
+               details: dict[str, Any] | None = None) -> None:
         with self._lock:
             self._progress = {
                 "stage": stage or self._progress.get("stage", ""),
                 "progress": progress if progress is not None else self._progress.get("progress"),
                 "current_frame": current_frame if current_frame is not None else self._progress.get("current_frame"),
                 "total_frames": total_frames if total_frames is not None else self._progress.get("total_frames"),
+                "details": details if details is not None else self._progress.get("details"),
             }
 
     def snapshot(self) -> dict[str, Any]:
