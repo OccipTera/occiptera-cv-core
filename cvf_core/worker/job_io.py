@@ -135,7 +135,7 @@ def _blob_client():
     return build_blob_client(load_settings())
 
 
-def _publish_dataset(request: dict, job_id: str, log_file: Path) -> None:
+def _publish_dataset(request: dict, job_id: str, log_file: Path, delete_missing: bool = True) -> None:
     from foundry_api.blob import StagingArea, keys
     from foundry_api.config import load_settings
 
@@ -143,7 +143,7 @@ def _publish_dataset(request: dict, job_id: str, log_file: Path) -> None:
     container = request.get("dataset_container") or settings.blob.dataset_container
     source_dir = Path(request["output_dir"])
     uploaded = StagingArea(_blob_client(), settings).publish_directory(
-        container, keys.dataset_prefix(job_id), source_dir
+        container, keys.dataset_prefix(job_id), source_dir, delete_missing=delete_missing
     )
     if uploaded == 0 and not _blob_client().list_blobs(
         container, keys.dataset_prefix(job_id)
