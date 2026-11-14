@@ -58,6 +58,10 @@ def build_runner() -> Runner:
 
         handlers[JobKind.TRACKING_RUN] = run_tracking
         handlers[JobKind.REANCHOR_RUN] = run_reanchor
+    if "jobs-media" in queues:
+        from workers.handlers.probe import run_probe
+
+        handlers[JobKind.MEDIA_PROBE] = run_probe
     if "jobs-training" in queues:
         from workers.handlers.training import run_training
 
