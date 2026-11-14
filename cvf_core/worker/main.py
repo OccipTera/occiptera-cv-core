@@ -19,6 +19,7 @@ import time
 from foundry_api.config.tunables import get_tunables
 from foundry_api.dispatch.job_queue import AzureJobQueue
 from foundry_api.dispatch.messages import JobKind
+from workers.envconfig import env_float, env_list, env_str, worker_mode
 from workers.runner import HttpWorkerApi, Runner, RunnerConfig
 
 logger = logging.getLogger("workers.main")
@@ -26,12 +27,12 @@ logger = logging.getLogger("workers.main")
 
 def build_runner() -> Runner:
     tunables = get_tunables()
-    connection = os.environ.get("AZURE_QUEUE_CONNECTION_STRING", "")
-    account_url = os.environ.get("AZURE_QUEUE_ACCOUNT_URL", "")
+    connection = env_str("AZURE_QUEUE_CONNECTION_STRING")
+    account_url = env_str("AZURE_QUEUE_ACCOUNT_URL")
     if not (connection or account_url):
         raise SystemExit("Set AZURE_QUEUE_CONNECTION_STRING or AZURE_QUEUE_ACCOUNT_URL")
-    secret = os.environ.get("WORKER_SHARED_SECRET", "")
-    api_url = os.environ.get("WORKER_API_URL", "")
+    secret = env_str("WORKER_SHARED_SECRET")
+    api_url = env_str("WORKER_API_URL")
     if not secret or not api_url:
         raise SystemExit("Set WORKER_API_URL and WORKER_SHARED_SECRET")
 
@@ -46,7 +47,7 @@ def build_runner() -> Runner:
         credential=credential,
         prefix=tunables.dispatch_queue_prefix,
     )
-    queues = [q.strip() for q in os.environ.get("WORKER_QUEUES", "jobs-tracking,jobs-reanchor").split(",") if q.strip()]
+    queues = env_list("WORKER_QUEUES", "jobs-tracking,jobs-reanchor")
     queue.ensure_queues(queues + [q + "-poison" for q in queues])
 
     # Register only the handlers whose queues this worker consumes: the
@@ -78,16 +79,16 @@ def build_runner() -> Runner:
 
 def main() -> None:
     logging.basicConfig(
-        level=os.environ.get("LOG_LEVEL", "INFO"), format="%(asctime)s %(levelname)s %(name)s: %(message)s"
+        level=env_str("LOG_LEVEL", "INFO").upper(), format="%(asctime)s %(levelname)s %(name)s: %(message)s"
     )
     runner = build_runner()
     signal.signal(signal.SIGTERM, lambda *_: runner.stop())
     signal.signal(signal.SIGINT, lambda *_: runner.stop())
-    mode = os.environ.get("WORKER_MODE", "loop").strip().lower()
+    mode = worker_mode()
     logger.info("Worker %s starting in %s mode", runner.config.worker_id, mode)
     if mode == "single":
         # ACA Job: wait (bounded) for one message, process it, exit.
-        end = time.monotonic() + float(os.environ.get("WORKER_SINGLE_WAIT_SECONDS", "30"))
+        end = time.monotonic() + env_float("WORKER_SINGLE_WAIT_SECONDS", 30.0, minimum=0)
         while time.monotonic() < end and not runner.run_once():
             time.sleep(1)
     else:

@@ -12,7 +12,7 @@ from functools import lru_cache
 from pathlib import Path
 from pathlib import PurePosixPath
 
-from workers.envconfig import env_flag, jobs_dir
+from workers.envconfig import env_str, jobs_dir
 from common_logging.worker_log import WorkerEventMapper, get_worker_publisher
 
 WORKER_LOG_SERVICE = "tracking-worker"
@@ -180,10 +180,7 @@ def _write_job_log(
 # Local NVMe cache for videos downloaded from blob (the worker reads a local
 # file; blob is the source of truth). Bounded by the API's staging cleanup.
 VIDEO_CACHE_DIR = Path(
-    os.environ.get(
-        "SAM2_VIDEO_CACHE_DIR",
-        str(Path(os.environ.get("UPLOAD_DIR", tempfile.gettempdir())) / "staging" / "videos"),
-    )
+    env_str("SAM2_VIDEO_CACHE_DIR", str(Path(env_str("UPLOAD_DIR", tempfile.gettempdir())) / "staging" / "videos"))
 )
 
 
@@ -628,12 +625,7 @@ def _run_reanchor_job(request: dict, job_id: str, result_file: Path, log_file: P
 
 def main() -> None:
     JOBS_DIR.mkdir(parents=True, exist_ok=True)
-    # Start the process-wide log publisher (NATS). Never raises; when
-    # disabled or unreachable, logging degrades to the JSONL fallback.
-    get_worker_publisher(
-        WORKER_LOG_SERVICE,
-        enabled=env_flag("LOG_NATS_ENABLED", True),
-    )
+    # Live delivery goes through the API tailing the JSONL file; there is no separate publisher to start.
     _abandon_jobs_from_previous_run()
     while True:
         for job_file in sorted(JOBS_DIR.glob("*.job.json")):
