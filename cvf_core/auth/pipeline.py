@@ -39,6 +39,7 @@ from starlette.websockets import WebSocket
 from auth_core.claims import (
     AuthConfig,
     IdentityValidationError,
+    InsufficientScopeError,
     extract_identity,
 )
 from auth_core.models import User
@@ -106,6 +107,11 @@ class AuthPipelineMiddleware(BaseHTTPMiddleware):
                 status_code=403,
                 content={"detail": "Account suspended"},
             )
+        except InsufficientScopeError:
+            return JSONResponse(
+                status_code=403,
+                content={"detail": "Insufficient scope"},
+            )
         if user is None:
             return JSONResponse(
                 status_code=401,
@@ -119,6 +125,8 @@ class AuthPipelineMiddleware(BaseHTTPMiddleware):
         config = _resolve_config(self._auth_config)
         try:
             identity = await extract_identity(dict(request.headers), config)
+        except InsufficientScopeError:
+            raise
         except IdentityValidationError:
             return None
         try:
@@ -141,6 +149,8 @@ async def resolve_headers_user(
     config = _resolve_config(auth_config)
     try:
         identity = await extract_identity(headers, config)
+    except InsufficientScopeError:
+        raise
     except IdentityValidationError:
         return None
     try:
@@ -167,7 +177,7 @@ async def authenticate_websocket(
         headers["authorization"] = f"Bearer {token}"
     try:
         return await resolve_headers_user(headers, auth_config, user_resolver)
-    except UserSuspendedError:
+    except (UserSuspendedError, InsufficientScopeError):
         return None
 
 

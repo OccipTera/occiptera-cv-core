@@ -48,6 +48,17 @@ class AuthConfig:
     client_id: str = ""
     dev_user: str = "local-dev"
     jwks_host_override: str = ""
+    # Application ID URI / client id of the API; access tokens carry it as
+    # ``aud``. Empty = only ``client_id`` is accepted as an audience.
+    api_audience: str = ""
+    # Delegated scope an access token must carry (or the ``Worker`` role).
+    required_scope: str = "access_as_user"
+    # Transitional: the current client sends its id_token as the bearer.
+    # Turn off once the client requests API access tokens (plan 08 step 3).
+    accept_id_token: bool = True
+    # An unknown ``kid`` triggers at most one JWKS refetch per this many seconds.
+    jwks_min_refresh_seconds: int = 300
+    clock_skew_seconds: int = 60
 
 
 class IdentityValidationError(Exception):
@@ -56,6 +67,10 @@ class IdentityValidationError(Exception):
     Routes translate this to HTTP 401. The message is safe to log (it never
     includes the raw token or header body).
     """
+
+
+class InsufficientScopeError(IdentityValidationError):
+    """A valid access token that lacks the required scope/role (HTTP 403)."""
 
 
 @dataclass
@@ -69,27 +84,53 @@ class _JwksCache:
     max_age_seconds: int = 3600
     _keys: dict[str, dict[str, Any]] = None  # issuer -> {kid: jwk}
     _fetched_at: dict[str, float] = None
+    _attempted_at: dict[str, float] = None
+    _locks: dict[str, Any] = None
 
     def __post_init__(self) -> None:
         if self._keys is None:
             self._keys = {}
         if self._fetched_at is None:
             self._fetched_at = {}
+        if self._attempted_at is None:
+            self._attempted_at = {}
+        if self._locks is None:
+            self._locks = {}
 
-    def is_stale(self, issuer: str, kid: str | None = None) -> bool:
+    def lock(self, issuer: str):
+        """Per-issuer single-flight lock (created lazily)."""
+        import asyncio
+
+        lock = self._locks.get(issuer)
+        if lock is None:
+            lock = self._locks[issuer] = asyncio.Lock()
+        return lock
+
+    def is_stale(self, issuer: str, kid: str | None = None, min_refresh: float = 0.0) -> bool:
+        """True when a refetch is warranted.
+
+        Expiry of the whole entry always warrants one. A ``kid`` we do not have
+        (key rotation) warrants one too, but never more often than
+        ``min_refresh`` seconds apart: otherwise tokens with random ``kid``
+        values would make every request hit the identity provider.
+        """
+        now = time.time()
         fetched = self._fetched_at.get(issuer)
         if fetched is None:
             return True
-        if time.time() - fetched > self.max_age_seconds:
+        if now - fetched > self.max_age_seconds:
             return True
-        # A kid we don't have forces a refresh (key rotation).
         if kid is not None and kid not in self._keys.get(issuer, {}):
-            return True
+            return now - self._attempted_at.get(issuer, 0.0) >= min_refresh
         return False
+
+    def mark_attempt(self, issuer: str) -> None:
+        self._attempted_at[issuer] = time.time()
 
     def put(self, issuer: str, keys: dict[str, Any]) -> None:
         self._keys[issuer] = keys
         self._fetched_at[issuer] = time.time()
+        self._attempted_at[issuer] = self._fetched_at[issuer]
 
 
 # Module-level cache (process-wide; the JWKS is per-issuer and shared).
@@ -239,6 +280,34 @@ def _jwk_to_public_key(jwk: dict[str, Any]):
         raise IdentityValidationError("Malformed JWK") from exc
 
 
+def _accepted_audiences(settings: AuthConfig) -> list[str]:
+    audiences = [settings.client_id]
+    if settings.api_audience and settings.api_audience not in audiences:
+        audiences.append(settings.api_audience)
+    return audiences
+
+
+def _check_token_kind(claims: dict[str, Any], settings: AuthConfig) -> None:
+    """Tell access tokens from id tokens and enforce the scope/role.
+
+    An access token for this API carries ``scp`` (delegated) and/or ``roles``
+    (app permissions); an id token carries neither. Id tokens are for the
+    client, not the API, so they are rejected unless the transitional
+    ``accept_id_token`` flag is on. A valid access token without the required
+    scope (or ``Worker``/``Admin`` role) is a 403, not a 401.
+    """
+    scopes = str(claims.get("scp", "")).split()
+    roles = claims.get("roles") or []
+    is_access_token = bool(scopes) or bool(roles)
+    if not is_access_token:
+        if not settings.accept_id_token:
+            raise IdentityValidationError("ID tokens are not accepted; present an API access token")
+        return
+    if settings.required_scope in scopes or "Worker" in roles or "Admin" in roles:
+        return
+    raise InsufficientScopeError("Token lacks the required scope")
+
+
 def _check_common_claims(
     claims: dict[str, Any], settings: AuthConfig
 ) -> None:
@@ -247,16 +316,17 @@ def _check_common_claims(
     if not iss or iss not in settings.issuers:
         raise IdentityValidationError("Token issuer is not allowed")
     aud = claims.get("aud")
-    # ``aud`` may be a string or a list; the client id must be among them.
+    # ``aud`` may be a string or a list; an accepted audience must be among them.
     audiences = aud if isinstance(aud, list) else [aud]
-    if settings.client_id not in audiences:
+    if not set(_accepted_audiences(settings)) & set(audiences):
         raise IdentityValidationError("Token audience is not allowed")
     now = time.time()
+    skew = settings.clock_skew_seconds
     exp = claims.get("exp")
-    if exp is None or now > float(exp) + _CLOCK_SKEW_SECONDS:
+    if exp is None or now > float(exp) + skew:
         raise IdentityValidationError("Token is expired")
     nbf = claims.get("nbf")
-    if nbf is not None and now < float(nbf) - _CLOCK_SKEW_SECONDS:
+    if nbf is not None and now < float(nbf) - skew:
         raise IdentityValidationError("Token is not yet valid")
 
 
@@ -315,11 +385,22 @@ async def validate_bearer(
     if not iss or iss not in settings.issuers:
         raise IdentityValidationError("Token issuer is not allowed")
 
-    if _JWKS_CACHE.is_stale(iss, kid):
-        _JWKS_CACHE.put(
-            iss,
-            await _fetch_jwks(iss, settings.client_id, settings.jwks_host_override),
-        )
+    min_refresh = settings.jwks_min_refresh_seconds
+    if _JWKS_CACHE.is_stale(iss, kid, min_refresh):
+        # Single-flight: concurrent requests with the same unknown kid wait
+        # for one fetch, then re-check instead of each fetching.
+        async with _JWKS_CACHE.lock(iss):
+            if _JWKS_CACHE.is_stale(iss, kid, min_refresh):
+                _JWKS_CACHE.mark_attempt(iss)
+                try:
+                    _JWKS_CACHE.put(
+                        iss,
+                        await _fetch_jwks(iss, settings.client_id, settings.jwks_host_override),
+                    )
+                except IdentityValidationError:
+                    # Keep serving cached keys when the IdP is briefly down.
+                    if iss not in _JWKS_CACHE._keys:
+                        raise
     jwks = _JWKS_CACHE._keys.get(iss, {})
     if kid is None or kid not in jwks:
         raise IdentityValidationError("Token signing key (kid) not found")
@@ -330,9 +411,9 @@ async def validate_bearer(
             token,
             public_key,
             algorithms=["RS256"],
-            audience=settings.client_id,
+            audience=_accepted_audiences(settings),
             issuer=list(settings.issuers),
-            leeway=_CLOCK_SKEW_SECONDS,
+            leeway=settings.clock_skew_seconds,
             options={"require": ["exp", "iat", "iss", "aud"]},
         )
     except jwt.PyJWTError as exc:
@@ -345,6 +426,7 @@ async def validate_bearer(
         ) from exc
 
     _check_common_claims(verified, settings)
+    _check_token_kind(verified, settings)
     return _identity_from_entrac_claims(verified)
 
 
@@ -400,6 +482,7 @@ async def extract_identity(
 __all__ = [
     "AuthConfig",
     "IdentityValidationError",
+    "InsufficientScopeError",
     "extract_identity",
     "validate_bearer",
     "end_session_url",
