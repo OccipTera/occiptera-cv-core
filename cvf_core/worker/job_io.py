@@ -11,6 +11,10 @@ from functools import lru_cache
 from pathlib import Path
 from pathlib import PurePosixPath
 
+from common_logging.worker_log import WorkerEventMapper, get_worker_publisher
+
+WORKER_LOG_SERVICE = "tracking-worker"
+
 # This file lives in backend/workers/services/; the one-shot workers it spawns
 # are its siblings one level up in backend/workers/, and the repo root (and the
 # local default jobs dir) is two levels up.
@@ -25,6 +29,13 @@ def _stop_file(job_id: str) -> Path:
     return JOBS_DIR / f"{job_id}.stop"
 
 
+def _write_atomic(path: Path, text: str) -> None:
+    """Write so the API poller sees either no file or the complete file."""
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)
+
+
 def _result_file(job_id: str) -> Path:
     return JOBS_DIR / f"{job_id}.result.json"
 
@@ -33,37 +44,19 @@ def _log_file(job_id: str) -> Path:
     return JOBS_DIR / f"{job_id}.log.jsonl"
 
 
-def _abandon_jobs_from_previous_run() -> None:
-    """Mark files left by an interrupted service as terminal instead of retrying them."""
-    for job_file in JOBS_DIR.glob("*.job.json"):
-        job_id = job_file.name.removesuffix(".job.json")
-        _write_job_log(
-            _log_file(job_id),
-            job_id,
-            "Job abandoned because the tracking service restarted before it completed.",
-            level="warning",
-            event="job_abandoned",
-        )
-        _result_file(job_id).write_text(
-            json.dumps({
-                "returncode": 130,
-                "stdout": "",
-                "stderr": "Job abandoned after tracking service restart",
-            }),
-            encoding="utf-8",
-        )
-        job_file.unlink(missing_ok=True)
-        (JOBS_DIR / f"{job_id}.running").unlink(missing_ok=True)
-        _stop_file(job_id).unlink(missing_ok=True)
-
-
-def _write_job_log(
+def _append_job_log(
     log_file: Path,
     job_id: str,
     message: str,
     level: str = "info",
     event: str = "worker_output",
 ) -> None:
+    """JSONL fallback writer (plan §3.6).
+
+    The NATS event is the primary record; this file is kept so logs
+    survive a NATS outage and remain inspectable on the shared volume.
+    It is deleted with the job, as before.
+    """
     line = message.rstrip("\r\n")
     if not line:
         return
@@ -79,6 +72,96 @@ def _write_job_log(
     with log_file.open("a", encoding="utf-8") as stream:
         stream.write(json.dumps(record) + "\n")
         stream.flush()
+
+
+def _publish(
+    job_id: str,
+    level: str,
+    event: str,
+    message: str,
+    *,
+    tenant_id: str | None = None,
+    seq: int = 0,
+    **metadata,
+) -> None:
+    """Forward one curated event to the common logging client (NATS).
+
+    Never raises — a publish failure degrades to the JSONL fallback only.
+    """
+    try:
+        get_worker_publisher(WORKER_LOG_SERVICE).log(
+            level,
+            event,
+            message,
+            job_id=job_id,
+            tenant_id=tenant_id,
+            seq=seq,
+            **metadata,
+        )
+    except Exception:  # noqa: BLE001 - logging must never take the worker down
+        pass
+
+
+def _abandon_jobs_from_previous_run() -> None:
+    """Mark files left by an interrupted service as terminal instead of retrying them."""
+    for job_file in JOBS_DIR.glob("*.job.json"):
+        job_id = job_file.name.removesuffix(".job.json")
+        _append_job_log(
+            _log_file(job_id),
+            job_id,
+            "Job abandoned because the tracking service restarted before it completed.",
+            level="warning",
+            event="job_abandoned",
+        )
+        _publish(
+            job_id,
+            "warning",
+            "job.failed",
+            "Job abandoned because the tracking service restarted before it completed.",
+        )
+        _write_atomic(
+            _result_file(job_id),
+            json.dumps({
+                "returncode": 130,
+                "stdout": "",
+                "stderr": "Job abandoned after tracking service restart",
+            }),
+        )
+        job_file.unlink(missing_ok=True)
+        (JOBS_DIR / f"{job_id}.running").unlink(missing_ok=True)
+        _stop_file(job_id).unlink(missing_ok=True)
+
+
+def _write_job_log(
+    log_file: Path,
+    job_id: str,
+    message: str,
+    level: str = "info",
+    event: str = "worker_output",
+    *,
+    nats_event: str | None = None,
+    tenant_id: str | None = None,
+    seq: int = 0,
+    **metadata,
+) -> None:
+    """Dual-write one worker event (plan §3.6 dual-run window).
+
+    1. NATS via the common logging client (primary; the Log Gateway and
+       archiver consume it). ``nats_event`` is the stable catalogue name;
+       it defaults to ``event`` for call sites that already use one.
+    2. JSONL on the shared volume (outage fallback; deleted with the
+       job). The legacy free-form ``event`` name is kept in the record.
+    """
+    _append_job_log(log_file, job_id, message, level=level, event=event)
+    _publish(
+        job_id,
+        level,
+        nats_event or event,
+        message,
+        tenant_id=tenant_id,
+        seq=seq,
+        **metadata,
+    )
 
 
 # Local NVMe cache for videos downloaded from blob (the worker reads a local
@@ -118,10 +201,11 @@ def _publish_dataset(request: dict, job_id: str, log_file: Path) -> None:
         job_id,
         f"Published dataset to Blob Storage ({uploaded} file(s)).",
         event="dataset_published",
+        nats_event="worker.output",
     )
 
 
-def _resolve_video_local(request: dict, job_id: str, log_file: Path) -> str:
+def _resolve_video_local(request: dict, job_id: str, log_file: Path, tenant_id: str | None = None) -> str:
     """Resolve the job's video to a local file path the worker can read.
 
     The video is downloaded from Blob Storage to a disposable local cache.
@@ -143,13 +227,37 @@ def _resolve_video_local(request: dict, job_id: str, log_file: Path) -> str:
     if cache_path.is_file():
         blob_size = blob.get_size(container, str(video_key))
         if blob_size is not None and cache_path.stat().st_size == blob_size:
-            _write_job_log(log_file, job_id, f"Reusing cached video {key_path.name}", event="video_cache_hit")
+            _write_job_log(
+                log_file,
+                job_id,
+                f"Reusing cached video {key_path.name}",
+                event="video_cache_hit",
+                nats_event="tracking.video_downloaded",
+                tenant_id=tenant_id,
+                cache_hit=True,
+            )
             return str(cache_path)
         cache_path.unlink(missing_ok=True)
 
-    _write_job_log(log_file, job_id, f"Downloading video {key_path.name} from Blob Storage…", event="video_download_start")
+    _write_job_log(
+        log_file,
+        job_id,
+        f"Downloading video {key_path.name} from Blob Storage…",
+        event="video_download_start",
+        nats_event="worker.output",
+        tenant_id=tenant_id,
+    )
     blob.download(container, str(video_key), cache_path)
-    _write_job_log(log_file, job_id, f"Downloaded video {key_path.name} ({cache_path.stat().st_size} bytes)", event="video_download_done")
+    _write_job_log(
+        log_file,
+        job_id,
+        f"Downloaded video {key_path.name} ({cache_path.stat().st_size} bytes)",
+        event="video_download_done",
+        nats_event="tracking.video_downloaded",
+        tenant_id=tenant_id,
+        bytes=cache_path.stat().st_size,
+        cache_hit=False,
+    )
     return str(cache_path)
 
 
@@ -171,7 +279,15 @@ def run_job(job_file: Path) -> None:
     log_file = JOBS_DIR / f"{job_id}.log.jsonl"
     stop_file = _stop_file(job_id)
     log_file.unlink(missing_ok=True)
-    _write_job_log(log_file, job_id, "Worker process starting", event="worker_started")
+    tenant_id = request.get("tenant_id")
+    _write_job_log(
+        log_file,
+        job_id,
+        "Worker process starting",
+        event="worker_started",
+        nats_event="tracking.started",
+        tenant_id=tenant_id,
+    )
 
     if request.get("type") == "reanchor":
         try:
@@ -188,7 +304,7 @@ def run_job(job_file: Path) -> None:
     # Cancellation is signalled by the API touching the ``{job_id}.stop`` file
     # (checked per-frame below); the request file is unlinked on completion.
     # Resolve the video to a local file (download from blob when keyed).
-    local_video_path = _resolve_video_local(request, job_id, log_file)
+    local_video_path = _resolve_video_local(request, job_id, log_file, tenant_id=tenant_id)
     with tempfile.TemporaryDirectory(prefix=f"sam2-{job_id}-") as temp_dir:
         objects_path = Path(temp_dir) / "objects.json"
         classes_path = Path(temp_dir) / "classes.json"
@@ -222,6 +338,8 @@ def run_job(job_file: Path) -> None:
                             "Tracking job stopped by user.",
                             level="warning",
                             event="job_stopped",
+                            nats_event="job.stopped",
+                            tenant_id=tenant_id,
                         )
                         process.terminate()
                         return
@@ -232,7 +350,14 @@ def run_job(job_file: Path) -> None:
             # Setup signal handler to catch SIGTERM or SIGINT for graceful shutdown
             def signal_handler(sig, frame):
                 print(f"Received signal {sig}, stopping job {job_id}")
-                _write_job_log(log_file, job_id, f"Job {job_id} was interrupted by signal {sig}", level="warning")
+                _write_job_log(
+                    log_file,
+                    job_id,
+                    f"Job {job_id} was interrupted by signal {sig}",
+                    level="warning",
+                    nats_event="job.stopped",
+                    tenant_id=tenant_id,
+                )
                 # Remove the running flag to indicate stoppage
                 run_flag_file.unlink(missing_ok=True)
                 stop_file.touch()
@@ -243,10 +368,49 @@ def run_job(job_file: Path) -> None:
             signal.signal(signal.SIGINT, signal_handler)
 
             output_lines: list[str] = []
+            mapper = WorkerEventMapper()
+            seq = 0
             assert process.stdout is not None
             for line in process.stdout:
-                output_lines.append(line.rstrip("\r\n"))
-                _write_job_log(log_file, job_id, line)
+                text = line.rstrip("\r\n")
+                if not text:
+                    continue
+                output_lines.append(text)
+                # JSONL fallback gets the raw line (as before).
+                _append_job_log(log_file, job_id, text)
+                # NATS gets the curated catalogue event(s) (plan §3.6).
+                emitted = False
+                for mapped in mapper.process(text):
+                    seq += 1
+                    emitted = True
+                    _publish(
+                        job_id,
+                        mapped.level.value,
+                        mapped.event,
+                        mapped.message,
+                        tenant_id=tenant_id,
+                        seq=seq,
+                        **mapped.metadata,
+                    )
+                # Per-frame lines update state only; emit a throttled
+                # progress tick when the percent has moved (same cadence as
+                # the former API-side curator).
+                if not emitted:
+                    if mapper.progress_tick_due():
+                        seq += 1
+                        mapper.mark_progress_emitted(mapper.percent)
+                        _publish(
+                            job_id,
+                            "info",
+                            "tracking.progress",
+                            f"Progress: {mapper.current_frame}/{mapper.total_frames or '?'} frames ({round(mapper.percent)}%).",
+                            tenant_id=tenant_id,
+                            seq=seq,
+                            **mapper.progress_metadata(),
+                        )
+                else:
+                    # Any emitted line resets the tick window (as before).
+                    mapper.mark_progress_emitted(mapper.percent)
 
             # Wait for the process to complete and get its return code
             process.wait()
@@ -262,6 +426,9 @@ def run_job(job_file: Path) -> None:
                         f"Dataset publish failed: {exc}",
                         level="error",
                         event="dataset_publish_failed",
+                        nats_event="tracking.failed",
+                        tenant_id=tenant_id,
+                        error_category="blob_error",
                     )
                 else:
                     import shutil
@@ -276,20 +443,26 @@ def run_job(job_file: Path) -> None:
 
             shutil.rmtree(request["output_dir"], ignore_errors=True)
 
+    exit_meta: dict = {"exit_code": process.returncode}
+    if process.returncode:
+        exit_meta["error_category"] = "worker_crash"
     _write_job_log(
         log_file,
         job_id,
         f"Worker process exited with code {process.returncode}",
         level="error" if process.returncode else "info",
         event="worker_finished",
+        nats_event="tracking.failed" if process.returncode else "worker.output",
+        tenant_id=tenant_id,
+        **exit_meta,
     )
 
     # Create result file
-    result_file.write_text(json.dumps({
+    _write_atomic(result_file, json.dumps({
         "returncode": process.returncode,
         "stdout": "\n".join(output_lines),
         "stderr": "",
-    }), encoding="utf-8")
+    }))
 
     # A job file is a one-shot queue entry. Never leave it available for retry.
     job_file.unlink(missing_ok=True)
@@ -300,9 +473,10 @@ def _run_reanchor_job(request: dict, job_id: str, result_file: Path, log_file: P
     import cv2
     import shutil
 
+    tenant_id = request.get("tenant_id")
     # Resolve the video to a local file (download from blob when keyed).
     dataset_job_id = str(request["dataset_job_id"])
-    video_path = _resolve_video_local(request, dataset_job_id, log_file)
+    video_path = _resolve_video_local(request, dataset_job_id, log_file, tenant_id=tenant_id)
     from tracking_api.blob import StagingArea, keys
     from tracking_api.config import load_settings
 
@@ -376,13 +550,26 @@ def _run_reanchor_job(request: dict, job_id: str, result_file: Path, log_file: P
             bufsize=1,
         )
         assert process.stdout is not None
+        mapper = WorkerEventMapper()
+        seq = 0
         for line in process.stdout:
             text = line.rstrip("\r\n")
             if text:
                 output_lines.append(text)
                 if len(output_lines) > 40:
                     output_lines.pop(0)
-                _write_job_log(log_file, job_id, text)
+                _append_job_log(log_file, job_id, text)
+                for mapped in mapper.process(text):
+                    seq += 1
+                    _publish(
+                        job_id,
+                        mapped.level.value,
+                        mapped.event,
+                        mapped.message,
+                        tenant_id=tenant_id,
+                        seq=seq,
+                        **mapped.metadata,
+                    )
         returncode = process.wait()
         if returncode:
             stderr = "\n".join(output_lines[-20:]) or f"Re-anchor worker exited with code {returncode}."
@@ -398,25 +585,40 @@ def _run_reanchor_job(request: dict, job_id: str, result_file: Path, log_file: P
                     stderr,
                     level="error",
                     event="dataset_publish_failed",
+                    nats_event="reanchor.failed",
+                    tenant_id=tenant_id,
+                    error_category="blob_error",
                 )
             else:
                 shutil.rmtree(dataset_dir, ignore_errors=True)
 
-    result_file.write_text(
+    _write_atomic(
+        result_file,
         json.dumps({"returncode": returncode, "stdout": "\n".join(output_lines), "stderr": stderr}),
-        encoding="utf-8",
     )
+    reanchor_meta: dict = {}
+    if returncode:
+        reanchor_meta["error_category"] = "worker_crash"
     _write_job_log(
         log_file,
         job_id,
         f"Re-anchor worker exited with code {returncode}",
         level="error" if returncode else "info",
         event="worker_finished",
+        nats_event="reanchor.failed" if returncode else "reanchor.completed",
+        tenant_id=tenant_id,
+        **reanchor_meta,
     )
 
 
 def main() -> None:
     JOBS_DIR.mkdir(parents=True, exist_ok=True)
+    # Start the process-wide log publisher (NATS). Never raises; when
+    # disabled or unreachable, logging degrades to the JSONL fallback.
+    get_worker_publisher(
+        WORKER_LOG_SERVICE,
+        enabled=os.environ.get("LOG_NATS_ENABLED", "true").strip().lower() != "false",
+    )
     _abandon_jobs_from_previous_run()
     while True:
         for job_file in sorted(JOBS_DIR.glob("*.job.json")):
@@ -441,10 +643,12 @@ def main() -> None:
                     f"Tracking service error: {exc}",
                     level="error",
                     event="tracking_service_error",
+                    nats_event="job.failed",
+                    error_category="unknown",
                 )
-                _result_file(job_id).write_text(
+                _write_atomic(
+                    _result_file(job_id),
                     json.dumps({"returncode": 1, "stdout": "", "stderr": str(exc)}),
-                    encoding="utf-8",
                 )
                 job_file.unlink(missing_ok=True)
                 (JOBS_DIR / f"{job_id}.running").unlink(missing_ok=True)
