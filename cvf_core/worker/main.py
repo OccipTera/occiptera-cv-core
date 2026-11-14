@@ -63,6 +63,9 @@ def build_runner() -> Runner:
         from workers.handlers.probe import run_probe
 
         handlers[JobKind.MEDIA_PROBE] = run_probe
+        from workers.handlers.quality import run_quality
+
+        handlers[JobKind.QUALITY_RUN] = run_quality
     if "jobs-training" in queues:
         from workers.handlers.training import run_training
 
