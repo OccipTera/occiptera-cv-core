@@ -20,6 +20,7 @@ from typing import Any, Callable, Protocol
 
 from foundry_api.dispatch.job_queue import JobQueue, ReceivedMessage
 from foundry_api.dispatch.messages import JobKind
+from workers.events import EventBuffer
 
 logger = logging.getLogger(__name__)
 
@@ -54,6 +55,8 @@ class WorkerApi(Protocol):
     def fail(self, job_id: str, attempt_id: str, worker_id: str, *, safe_message: str,
              retryable: bool, cancelled: bool = False) -> dict[str, Any]: ...
 
+    def events(self, job_id: str, attempt_id: str, worker_id: str, events: list[dict[str, Any]]) -> dict[str, Any]: ...
+
 
 class HttpWorkerApi:
     """The worker API over HTTPS with the shared-secret credential."""
@@ -87,6 +90,9 @@ class HttpWorkerApi:
     def complete(self, job_id, attempt_id, worker_id, result):
         return self._post(job_id, attempt_id, "complete", {"workerId": worker_id, "result": result})
 
+    def events(self, job_id, attempt_id, worker_id, events):
+        return self._post(job_id, attempt_id, "events:batch", {"workerId": worker_id, "events": events})
+
     def fail(self, job_id, attempt_id, worker_id, *, safe_message, retryable, cancelled=False):
         return self._post(job_id, attempt_id, "fail", {
             "workerId": worker_id, "safeMessage": safe_message, "retryable": retryable, "cancelled": cancelled,
@@ -104,6 +110,13 @@ class RunContext:
     cancel_event: threading.Event
     _progress: dict[str, Any] = field(default_factory=dict)
     _lock: threading.Lock = field(default_factory=threading.Lock)
+    # Set by the runner: queues one event for the API (never blocks).
+    _emit: Callable[[dict[str, Any]], None] | None = None
+
+    def emit(self, event: dict[str, Any]) -> None:
+        """Send a log/progress event to the job's live stream (best effort)."""
+        if self._emit is not None:
+            self._emit(event)
 
     def report(self, stage: str = "", progress: float | None = None,
                current_frame: int | None = None, total_frames: int | None = None,
@@ -200,6 +213,8 @@ class Runner:
         handler = self._handlers.get(msg.kind)
         cancel = threading.Event()
         ctx = RunContext(msg.job_id, msg.attempt_id, msg.kind, claimed["request"], cancel)
+        buffer = EventBuffer(lambda batch: self._api.events(msg.job_id, msg.attempt_id, worker_id, batch))
+        ctx._emit = buffer.emit
         lease_lost = threading.Event()
         stop_beat = threading.Event()
         try:
@@ -229,6 +244,7 @@ class Runner:
         finally:
             stop_beat.set()
             beat.join(timeout=self.config.heartbeat_seconds + 5)
+            buffer.close()
 
         if lease_lost.is_set():
             logger.warning("Lease lost for %s/%s; discarding the outcome", msg.job_id, msg.attempt_id)

@@ -75,6 +75,11 @@ def _append_job_log(
         stream.flush()
 
 
+# Queue mode: while a handler runs it sets this to route events to the API
+# instead of NATS. Signature: (level, event, message, tenant_id, seq, metadata).
+EVENT_SINK = None
+
+
 def _publish(
     job_id: str,
     level: str,
@@ -89,6 +94,13 @@ def _publish(
 
     Never raises — a publish failure degrades to the JSONL fallback only.
     """
+    sink = EVENT_SINK
+    if sink is not None:
+        try:
+            sink(level, event, message, tenant_id, seq, metadata)
+        except Exception:  # noqa: BLE001
+            pass
+        return
     try:
         get_worker_publisher(WORKER_LOG_SERVICE).log(
             level,
