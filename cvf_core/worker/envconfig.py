@@ -25,6 +25,11 @@ def env_flag(name: str, default: bool) -> bool:
     raise ValueError(f"Environment variable {name} must be a boolean, got {raw!r}")
 
 
+def child_env(**extra: str) -> dict[str, str]:
+    """The environment for a child process, plus ``extra`` settings."""
+    return {**os.environ, **extra}
+
+
 def env_str(name: str, default: str = "") -> str:
     """A string setting; unset or blank gives ``default``."""
     raw = os.environ.get(name)
