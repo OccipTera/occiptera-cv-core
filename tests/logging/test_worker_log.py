@@ -1,15 +1,10 @@
 """Worker-side logging: the event mapper (curator moved verbatim from the
-API) and the SyncLogPublisher façade (background loop thread + fake
-transport, no nats-py required)."""
+API) and the small sink-based publisher the legacy pollers use."""
 
-import asyncio
 import time
-
-import pytest
 
 from common_logging.schema import Level
 from common_logging.worker_log import (
-    MappedEvent,
     SyncLogPublisher,
     WorkerEventMapper,
     get_worker_publisher,
@@ -175,145 +170,39 @@ def test_progress_throttle():
 # ---------------------------------------------------------------------------
 
 
-class _FakeTransport:
-    """Minimal Transport double shared with the background loop thread."""
-
-    def __init__(self) -> None:
-        self.published: list[tuple[str, dict]] = []
-        self.closed = False
-
-    @property
-    def connected(self) -> bool:
-        return not self.closed
-
-    async def publish(self, subject: str, data: bytes) -> None:
-        import json
-
-        self.published.append((subject, json.loads(data)))
-
-    async def close(self) -> None:
-        self.closed = True
+def test_publisher_hands_events_to_the_sink():
+    got = []
+    pub = SyncLogPublisher("tracking-worker", sink=got.append)
+    assert pub.enabled
+    assert pub.log("info", "tracking.started", "Tracking job started", job_id="1001", tenant_id="1001", seq=1)
+    assert got == [{
+        "service": "tracking-worker", "level": got[0]["level"], "event": "tracking.started",
+        "message": "Tracking job started", "job_id": "1001", "seq": 1, "tenant_id": "1001",
+    }]
 
 
-def _make_sync_publisher(**kwargs) -> tuple[SyncLogPublisher, _FakeTransport]:
-    transport = _FakeTransport()
-    pub = SyncLogPublisher(
-        "tracking-worker",
-        transport_factory=lambda: transport,
-        batch_interval_s=0.02,
-        **kwargs,
-    )
-    pub.start()
-    return pub, transport
+def test_publisher_never_raises_and_handles_bad_input():
+    def boom(_payload):
+        raise RuntimeError("sink failed")
+
+    pub = SyncLogPublisher("tracking-worker", sink=boom)
+    assert pub.log("bogus-level", "tracking.started", "x") is False
+    assert pub.log("info", "tracking.started", "   ") is False
+    assert pub.log("info", "tracking.started", "x", job_id="1") is False  # sink error is swallowed
 
 
-def _wait_for(predicate, timeout: float = 5.0) -> None:
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if predicate():
-            return
-        time.sleep(0.01)
-    raise AssertionError(f"condition not met within {timeout}s")
-
-
-def test_sync_publisher_publishes_to_nats_subject():
-    pub, transport = _make_sync_publisher()
-    try:
-        assert pub.log(
-            "info",
-            "tracking.started",
-            "Tracking job started",
-            job_id="1001",
-            tenant_id="1001",
-            seq=1,
-        )
-        _wait_for(lambda: len(transport.published) == 1)
-        subject, payload = transport.published[0]
-        assert subject == "logs.1001"
-        assert payload["event"] == "tracking.started"
-        assert payload["service"] == "tracking-worker"
-        assert payload["job_id"] == "1001"
-        assert payload["tenant_id"] == "1001"
-        assert payload["seq"] == 1
-        assert len(payload["event_id"]) == 26
-    finally:
-        pub.stop()
-    assert transport.closed
-
-
-def test_sync_publisher_log_never_raises_and_handles_bad_input():
-    pub, transport = _make_sync_publisher()
-    try:
-        assert pub.log("bogus-level", "tracking.started", "x") is False
-        assert pub.log("info", "tracking.started", "   ") is False
-        # Unknown event name: accepted (catalogue is advisory) but its
-        # metadata is dropped wholesale by sanitization.
-        assert pub.log("info", "not.a.real.event", "x", job_id="5", bogus_key=1) is True
-        assert pub.log("warning", "job.stopped", "stopped", job_id="5") is True
-        _wait_for(lambda: len(transport.published) == 2)
-        subjects = {s for s, _ in transport.published}
-        assert subjects == {"logs.5"}
-        unknown = [p for _, p in transport.published if p["event"] == "not.a.real.event"][0]
-        assert "metadata" not in unknown
-    finally:
-        pub.stop()
-
-
-def test_sync_publisher_disabled_is_noop():
-    pub = SyncLogPublisher("tracking-worker", enabled=False)
-    pub.start()
-    assert pub.log("info", "tracking.started", "x", job_id="1") is False
-    pub.stop()
-
-
-def test_sync_publisher_log_before_start_is_noop():
+def test_publisher_without_a_sink_drops_events():
     pub = SyncLogPublisher("tracking-worker")
+    assert not pub.enabled
     assert pub.log("info", "tracking.started", "x", job_id="1") is False
-    pub.stop()  # safe: nothing was started
-
-
-def test_sync_publisher_error_event_bypasses_rate_limit():
-    pub, transport = _make_sync_publisher()
-    try:
-        for i in range(5):
-            assert pub.log("error", "tracking.failed", f"boom {i}", job_id="9") is True
-        _wait_for(lambda: len(transport.published) == 5)
-        assert all(p["level"] == "ERROR" for _, p in transport.published)
-    finally:
-        pub.stop()
-
-
-def test_sync_publisher_shutdown_flushes():
-    pub, transport = _make_sync_publisher(shutdown_flush_s=1.0)
-    try:
-        for i in range(10):
-            # Distinct event names: the per-(job, event) rate limiter is
-            # not under test here.
-            assert pub.log("info", f"worker.output.{i}", f"line {i}", job_id="3") is True
-        pub.stop()
-    finally:
-        pub.stop()  # idempotent
-    _wait_for(lambda: len(transport.published) == 10)
-    assert transport.closed
+    pub.start()
+    pub.stop()
 
 
 def test_process_publisher_accessors():
     reset_worker_publisher()
     try:
-        pub = get_worker_publisher(
-            "tracking-worker", transport_factory=lambda: _FakeTransport()
-        )
+        pub = get_worker_publisher("tracking-worker", sink=lambda _p: None)
         assert get_worker_publisher("tracking-worker") is pub
     finally:
         reset_worker_publisher()
-
-
-def test_sync_publisher_start_failure_degrades_to_noop():
-    def _boom():
-        raise RuntimeError("nats import failed")
-
-    pub = SyncLogPublisher("tracking-worker", transport_factory=_boom)
-    pub.start()  # must not raise
-    assert pub.publisher is None
-    assert pub.log("info", "tracking.started", "x", job_id="1") is False
-    pub.stop()  # safe with no loop

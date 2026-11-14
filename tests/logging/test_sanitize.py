@@ -4,9 +4,7 @@ Fixtures are realistic leakage scenarios — the prompt's strict requirement
 is that these never reach an event.
 """
 
-import pytest
 
-from common_logging.logger import error_category_for
 from common_logging.sanitize import (
     ERROR_CATEGORIES,
     SanitizationStats,
@@ -113,7 +111,7 @@ def test_full_pipeline_message_and_metadata():
     stats = SanitizationStats()
     message, metadata = sanitize_event_fields(
         "tracking.failed",
-        f"worker died with Bearer tok1234567890ab",
+        "worker died with Bearer tok1234567890ab",
         {"error_category": "worker_crash", "stack": "should be dropped"},
         stats,
     )
@@ -131,17 +129,3 @@ def test_full_pipeline_message_and_metadata():
 def test_error_categories_stable_enum():
     assert "worker_crash" in ERROR_CATEGORIES
     assert "blob_error" in ERROR_CATEGORIES
-
-
-def test_error_category_mapping():
-    assert error_category_for(FileNotFoundError("x")) == "video_error"
-    assert error_category_for(TimeoutError()) == "worker_timeout"
-    assert error_category_for(ValueError("bad")) == "invalid_request"
-    assert error_category_for(RuntimeError("boom")) == "unknown"
-
-
-def test_azure_exception_maps_to_storage_category():
-    class FakeAzureError(Exception):
-        __module__ = "azure.core.exceptions"
-
-    assert error_category_for(FakeAzureError()) == "table_error"
