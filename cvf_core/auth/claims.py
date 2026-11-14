@@ -55,7 +55,7 @@ class AuthConfig:
     required_scope: str = "access_as_user"
     # Transitional: the current client sends its id_token as the bearer.
     # Turn off once the client requests API access tokens (plan 08 step 3).
-    accept_id_token: bool = True
+    accept_id_token: bool = False
     # An unknown ``kid`` triggers at most one JWKS refetch per this many seconds.
     jwks_min_refresh_seconds: int = 300
     clock_skew_seconds: int = 60
