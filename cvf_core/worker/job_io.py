@@ -260,7 +260,7 @@ def _resolve_video_local(request: dict, job_id: str, log_file: Path, tenant_id: 
         nats_event="worker.output",
         tenant_id=tenant_id,
     )
-    blob.download(container, str(video_key), cache_path)
+    blob.download(container, str(video_key), cache_path, etag=request.get("video_etag") or None)
     _write_job_log(
         log_file,
         job_id,
