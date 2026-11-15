@@ -346,13 +346,11 @@ def _identity_from_entrac_claims(claims: dict[str, Any]) -> ExternalIdentity:
 # OIDC / Bearer path
 # ---------------------------------------------------------------------------
 
-async def validate_bearer(
-    authorization_header: str | None, settings: AuthConfig
-) -> ExternalIdentity:
-    """Validate an ``Authorization: Bearer <id_token>`` and return the identity.
+async def _verified_claims(authorization_header: str | None, settings: AuthConfig) -> dict[str, Any]:
+    """Check an ``Authorization: Bearer <jwt>`` header and return the verified payload.
 
-    Verifies the RS256 signature against the issuer's JWKS, then the common
-    claim checks. Raises :class:`IdentityValidationError` on any failure.
+    Verifies the RS256 signature against the issuer's JWKS and the common claims (issuer, audience, expiry). It says
+    nothing about what the token may do: callers decide that from the claims. Raises :class:`IdentityValidationError`.
     """
     if not authorization_header:
         raise IdentityValidationError("Missing Authorization header")
@@ -416,8 +414,36 @@ async def validate_bearer(
         ) from exc
 
     _check_common_claims(verified, settings)
+    return verified
+
+
+async def validate_bearer(
+    authorization_header: str | None, settings: AuthConfig
+) -> ExternalIdentity:
+    """Validate an ``Authorization: Bearer <token>`` for a person and return the identity.
+
+    Verifies the signature and common claims, then that it is an access token with the right scope or role.
+    Raises :class:`IdentityValidationError` on any failure.
+    """
+    verified = await _verified_claims(authorization_header, settings)
     _check_token_kind(verified, settings)
     return _identity_from_entrac_claims(verified)
+
+
+WORKER_ROLE = "Worker"
+
+
+async def validate_worker_bearer(authorization_header: str | None, settings: AuthConfig) -> dict[str, Any]:
+    """Validate the token a worker presents (an app token from a managed identity) and return its claims.
+
+    Beyond the signature and common claims, the token must carry the ``Worker`` app role. A person's token (scope only, or
+    an ID token) is refused: being signed in does not make anyone a worker.
+    """
+    verified = await _verified_claims(authorization_header, settings)
+    roles = verified.get("roles") or []
+    if WORKER_ROLE not in roles:
+        raise IdentityValidationError("Token does not carry the Worker role")
+    return verified
 
 
 # ---------------------------------------------------------------------------

@@ -2,7 +2,8 @@
 
     python -m workers.main
 
-Environment: ``WORKER_API_URL``, ``WORKER_SHARED_SECRET``,
+Environment: ``WORKER_API_URL``, ``WORKER_SHARED_SECRET`` (local) or ``WORKER_API_SCOPE`` (cloud, e.g.
+``api://<api app id>/.default``),
 ``AZURE_QUEUE_CONNECTION_STRING`` (or ``AZURE_QUEUE_ACCOUNT_URL``),
 ``WORKER_QUEUES`` (comma list, default ``jobs-tracking,jobs-reanchor``) and ``WORKER_MODE``
 (``loop`` keeps polling; ``single`` handles one message and exits).
@@ -32,9 +33,10 @@ def build_runner() -> Runner:
     if not (connection or account_url):
         raise SystemExit("Set AZURE_QUEUE_CONNECTION_STRING or AZURE_QUEUE_ACCOUNT_URL")
     secret = env_str("WORKER_SHARED_SECRET")
+    api_scope = env_str("WORKER_API_SCOPE")
     api_url = env_str("WORKER_API_URL")
-    if not secret or not api_url:
-        raise SystemExit("Set WORKER_API_URL and WORKER_SHARED_SECRET")
+    if not api_url or not (secret or api_scope):
+        raise SystemExit("Set WORKER_API_URL and either WORKER_SHARED_SECRET (local) or WORKER_API_SCOPE (cloud)")
 
     credential = None
     if not connection:
@@ -77,7 +79,15 @@ def build_runner() -> Runner:
         worker_id=f"{socket.gethostname()}-{os.getpid()}",
     )
     # The runner receives from logical queue names; the adapter adds the prefix.
-    return Runner(queue, HttpWorkerApi(api_url, secret), handlers, queues, config)
+    if api_scope and not secret:
+        # Cloud: the container's managed identity gets a token for the API (its ``Worker`` app role), renewed as needed.
+        from azure.identity import DefaultAzureCredential
+
+        identity = DefaultAzureCredential()
+        api = HttpWorkerApi(api_url, token_provider=lambda: identity.get_token(api_scope).token)
+    else:
+        api = HttpWorkerApi(api_url, secret)
+    return Runner(queue, api, handlers, queues, config)
 
 
 def main() -> None:

@@ -60,14 +60,29 @@ class WorkerApi(Protocol):
 
 
 class HttpWorkerApi:
-    """The worker API over HTTPS with the shared-secret credential."""
+    """The worker API over HTTPS, with the shared secret (local) or a fresh Entra token for every request (cloud)."""
 
-    def __init__(self, base_url: str, secret: str, timeout: float = 30.0, client=None) -> None:
+    def __init__(
+        self, base_url: str, secret: str = "", timeout: float = 30.0, client=None,
+        token_provider: Callable[[], str] | None = None,
+    ) -> None:
         import httpx
 
-        self._client = client or httpx.Client(
-            base_url=base_url.rstrip("/"), timeout=timeout, headers={"Authorization": f"Bearer {secret}"}
-        )
+        if client is not None:
+            self._client = client
+        elif token_provider is not None:
+            class _FreshToken(httpx.Auth):
+                """Asks for the token on every request; the credential caches it and renews it before it expires."""
+
+                def auth_flow(self, request):
+                    request.headers["Authorization"] = f"Bearer {token_provider()}"
+                    yield request
+
+            self._client = httpx.Client(base_url=base_url.rstrip("/"), timeout=timeout, auth=_FreshToken())
+        else:
+            self._client = httpx.Client(
+                base_url=base_url.rstrip("/"), timeout=timeout, headers={"Authorization": f"Bearer {secret}"}
+            )
 
     def _post(self, job_id: str, attempt_id: str, action: str, body: dict[str, Any]) -> dict[str, Any]:
         res = self._client.post(f"/internal/v1/worker/jobs/{job_id}/attempts/{attempt_id}/{action}", json=body)
