@@ -1,12 +1,11 @@
 import json
-from datetime import datetime, timezone
 import tempfile
+from datetime import datetime, timezone
 from functools import lru_cache
-from pathlib import Path
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
-from workers.envconfig import env_str
 from common_logging.worker_log import get_worker_publisher
+from workers.envconfig import env_str
 
 WORKER_LOG_SERVICE = "tracking-worker"
 
