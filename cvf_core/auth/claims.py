@@ -21,6 +21,7 @@ import base64
 import binascii
 import json
 import logging
+import re
 import time
 from dataclasses import dataclass, field
 from typing import Any
@@ -270,10 +271,22 @@ def _jwk_to_public_key(jwk: dict[str, Any]):
         raise IdentityValidationError("Malformed JWK") from exc
 
 
+_API_URI_WITH_ID = re.compile(r"api://([0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12})/?")
+
+
 def _accepted_audiences(settings: AuthConfig) -> list[str]:
+    """The ``aud`` values an access token for this API may carry.
+
+    The sign-in app's client id, the API's Application ID URI, and - for the default URI ``api://<id>`` - that id itself: Entra
+    v2.0 access tokens name the API by its app id, so without it a separate API app registration would have every token refused.
+    """
     audiences = [settings.client_id]
-    if settings.api_audience and settings.api_audience not in audiences:
-        audiences.append(settings.api_audience)
+    api = (settings.api_audience or "").strip()
+    if api and api not in audiences:
+        audiences.append(api)
+    match = _API_URI_WITH_ID.fullmatch(api)
+    if match and match.group(1) not in audiences:
+        audiences.append(match.group(1))
     return audiences
 
 
