@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 import uuid
 from dataclasses import dataclass, field
 from typing import Any, Callable, Protocol
@@ -284,11 +285,13 @@ class Runner:
 
     def _heartbeat_loop(self, received, ctx, cancel, lease_lost, stop) -> None:
         msg = received.message
+        last_success = time.monotonic()
         while not stop.wait(self.config.heartbeat_seconds):
             touch()
             try:
                 self._queue.extend(received, self.config.lease_seconds)
                 view = self._api.heartbeat(msg.job_id, msg.attempt_id, self.config.worker_id, **ctx.snapshot())
+                last_success = time.monotonic()
                 if view.get("cancelRequested"):
                     cancel.set()
             except ApiConflict:
@@ -300,6 +303,17 @@ class Runner:
                 cancel.set()
                 return
             except Exception:
+                # A persistent non-409 failure (API down, 500, timeout) means the
+                # lease can no longer be assumed held: once we are past the lease
+                # window without a successful beat, stop and let the handler cancel.
+                if time.monotonic() - last_success > self.config.lease_seconds:
+                    logger.warning(
+                        "Heartbeat has failed past the lease window for %s/%s; treating lease as lost",
+                        msg.job_id, msg.attempt_id,
+                    )
+                    lease_lost.set()
+                    cancel.set()
+                    return
                 logger.warning("Heartbeat failed for %s/%s; will retry", msg.job_id, msg.attempt_id, exc_info=True)
 
 
