@@ -22,7 +22,7 @@ import binascii
 import json
 import logging
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import jwt
@@ -82,20 +82,10 @@ class _JwksCache:
     """
 
     max_age_seconds: int = 3600
-    _keys: dict[str, dict[str, Any]] = None  # issuer -> {kid: jwk}
-    _fetched_at: dict[str, float] = None
-    _attempted_at: dict[str, float] = None
-    _locks: dict[str, Any] = None
-
-    def __post_init__(self) -> None:
-        if self._keys is None:
-            self._keys = {}
-        if self._fetched_at is None:
-            self._fetched_at = {}
-        if self._attempted_at is None:
-            self._attempted_at = {}
-        if self._locks is None:
-            self._locks = {}
+    _keys: dict[str, dict[str, Any]] = field(default_factory=dict)  # issuer -> {kid: jwk}
+    _fetched_at: dict[str, float] = field(default_factory=dict)
+    _attempted_at: dict[str, float] = field(default_factory=dict)
+    _locks: dict[str, Any] = field(default_factory=dict)
 
     def lock(self, issuer: str):
         """Per-issuer single-flight lock (created lazily)."""
