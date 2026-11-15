@@ -20,6 +20,7 @@ from typing import Any, Callable, Protocol
 from foundry_api.dispatch.job_queue import JobQueue, ReceivedMessage
 from foundry_api.dispatch.messages import JobKind
 from workers.events import EventBuffer
+from workers.liveness import touch
 
 logger = logging.getLogger(__name__)
 
@@ -173,6 +174,7 @@ class Runner:
     def run_forever(self) -> None:
         delay = self.config.poll_min_seconds
         while not self._stop.is_set():
+            touch()
             if self.run_once():
                 delay = self.config.poll_min_seconds
             else:
@@ -283,6 +285,7 @@ class Runner:
     def _heartbeat_loop(self, received, ctx, cancel, lease_lost, stop) -> None:
         msg = received.message
         while not stop.wait(self.config.heartbeat_seconds):
+            touch()
             try:
                 self._queue.extend(received, self.config.lease_seconds)
                 view = self._api.heartbeat(msg.job_id, msg.attempt_id, self.config.worker_id, **ctx.snapshot())
