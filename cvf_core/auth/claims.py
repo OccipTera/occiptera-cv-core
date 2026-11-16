@@ -21,8 +21,9 @@ import base64
 import binascii
 import json
 import logging
+import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import jwt
@@ -55,7 +56,7 @@ class AuthConfig:
     required_scope: str = "access_as_user"
     # Transitional: the current client sends its id_token as the bearer.
     # Turn off once the client requests API access tokens (plan 08 step 3).
-    accept_id_token: bool = True
+    accept_id_token: bool = False
     # An unknown ``kid`` triggers at most one JWKS refetch per this many seconds.
     jwks_min_refresh_seconds: int = 300
     clock_skew_seconds: int = 60
@@ -82,20 +83,10 @@ class _JwksCache:
     """
 
     max_age_seconds: int = 3600
-    _keys: dict[str, dict[str, Any]] = None  # issuer -> {kid: jwk}
-    _fetched_at: dict[str, float] = None
-    _attempted_at: dict[str, float] = None
-    _locks: dict[str, Any] = None
-
-    def __post_init__(self) -> None:
-        if self._keys is None:
-            self._keys = {}
-        if self._fetched_at is None:
-            self._fetched_at = {}
-        if self._attempted_at is None:
-            self._attempted_at = {}
-        if self._locks is None:
-            self._locks = {}
+    _keys: dict[str, dict[str, Any]] = field(default_factory=dict)  # issuer -> {kid: jwk}
+    _fetched_at: dict[str, float] = field(default_factory=dict)
+    _attempted_at: dict[str, float] = field(default_factory=dict)
+    _locks: dict[str, Any] = field(default_factory=dict)
 
     def lock(self, issuer: str):
         """Per-issuer single-flight lock (created lazily)."""
@@ -280,10 +271,22 @@ def _jwk_to_public_key(jwk: dict[str, Any]):
         raise IdentityValidationError("Malformed JWK") from exc
 
 
+_API_URI_WITH_ID = re.compile(r"api://([0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12})/?")
+
+
 def _accepted_audiences(settings: AuthConfig) -> list[str]:
+    """The ``aud`` values an access token for this API may carry.
+
+    The sign-in app's client id, the API's Application ID URI, and - for the default URI ``api://<id>`` - that id itself: Entra
+    v2.0 access tokens name the API by its app id, so without it a separate API app registration would have every token refused.
+    """
     audiences = [settings.client_id]
-    if settings.api_audience and settings.api_audience not in audiences:
-        audiences.append(settings.api_audience)
+    api = (settings.api_audience or "").strip()
+    if api and api not in audiences:
+        audiences.append(api)
+    match = _API_URI_WITH_ID.fullmatch(api)
+    if match and match.group(1) not in audiences:
+        audiences.append(match.group(1))
     return audiences
 
 
@@ -356,13 +359,11 @@ def _identity_from_entrac_claims(claims: dict[str, Any]) -> ExternalIdentity:
 # OIDC / Bearer path
 # ---------------------------------------------------------------------------
 
-async def validate_bearer(
-    authorization_header: str | None, settings: AuthConfig
-) -> ExternalIdentity:
-    """Validate an ``Authorization: Bearer <id_token>`` and return the identity.
+async def _verified_claims(authorization_header: str | None, settings: AuthConfig) -> dict[str, Any]:
+    """Check an ``Authorization: Bearer <jwt>`` header and return the verified payload.
 
-    Verifies the RS256 signature against the issuer's JWKS, then the common
-    claim checks. Raises :class:`IdentityValidationError` on any failure.
+    Verifies the RS256 signature against the issuer's JWKS and the common claims (issuer, audience, expiry). It says
+    nothing about what the token may do: callers decide that from the claims. Raises :class:`IdentityValidationError`.
     """
     if not authorization_header:
         raise IdentityValidationError("Missing Authorization header")
@@ -426,8 +427,36 @@ async def validate_bearer(
         ) from exc
 
     _check_common_claims(verified, settings)
+    return verified
+
+
+async def validate_bearer(
+    authorization_header: str | None, settings: AuthConfig
+) -> ExternalIdentity:
+    """Validate an ``Authorization: Bearer <token>`` for a person and return the identity.
+
+    Verifies the signature and common claims, then that it is an access token with the right scope or role.
+    Raises :class:`IdentityValidationError` on any failure.
+    """
+    verified = await _verified_claims(authorization_header, settings)
     _check_token_kind(verified, settings)
     return _identity_from_entrac_claims(verified)
+
+
+WORKER_ROLE = "Worker"
+
+
+async def validate_worker_bearer(authorization_header: str | None, settings: AuthConfig) -> dict[str, Any]:
+    """Validate the token a worker presents (an app token from a managed identity) and return its claims.
+
+    Beyond the signature and common claims, the token must carry the ``Worker`` app role. A person's token (scope only, or
+    an ID token) is refused: being signed in does not make anyone a worker.
+    """
+    verified = await _verified_claims(authorization_header, settings)
+    roles = verified.get("roles") or []
+    if WORKER_ROLE not in roles:
+        raise IdentityValidationError("Token does not carry the Worker role")
+    return verified
 
 
 # ---------------------------------------------------------------------------

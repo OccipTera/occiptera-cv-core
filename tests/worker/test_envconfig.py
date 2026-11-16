@@ -1,6 +1,6 @@
 import pytest
 
-from workers.envconfig import env_flag, jobs_dir
+from workers.envconfig import env_flag
 
 
 def test_env_flag_parses_booleans_strictly(monkeypatch):
@@ -13,7 +13,3 @@ def test_env_flag_parses_booleans_strictly(monkeypatch):
     with pytest.raises(ValueError):
         env_flag("X_FLAG", True)
 
-
-def test_jobs_dir_override(monkeypatch, tmp_path):
-    monkeypatch.setenv("TRACKING_JOBS_DIR", str(tmp_path))
-    assert jobs_dir() == tmp_path

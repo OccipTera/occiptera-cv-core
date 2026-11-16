@@ -21,6 +21,7 @@ from typing import Any, Callable, Protocol
 from foundry_api.dispatch.job_queue import JobQueue, ReceivedMessage
 from foundry_api.dispatch.messages import JobKind
 from workers.events import EventBuffer
+from workers.liveness import touch
 
 logger = logging.getLogger(__name__)
 
@@ -59,14 +60,29 @@ class WorkerApi(Protocol):
 
 
 class HttpWorkerApi:
-    """The worker API over HTTPS with the shared-secret credential."""
+    """The worker API over HTTPS, with the shared secret (local) or a fresh Entra token for every request (cloud)."""
 
-    def __init__(self, base_url: str, secret: str, timeout: float = 30.0, client=None) -> None:
+    def __init__(
+        self, base_url: str, secret: str = "", timeout: float = 30.0, client=None,
+        token_provider: Callable[[], str] | None = None,
+    ) -> None:
         import httpx
 
-        self._client = client or httpx.Client(
-            base_url=base_url.rstrip("/"), timeout=timeout, headers={"Authorization": f"Bearer {secret}"}
-        )
+        if client is not None:
+            self._client = client
+        elif token_provider is not None:
+            class _FreshToken(httpx.Auth):
+                """Asks for the token on every request; the credential caches it and renews it before it expires."""
+
+                def auth_flow(self, request):
+                    request.headers["Authorization"] = f"Bearer {token_provider()}"
+                    yield request
+
+            self._client = httpx.Client(base_url=base_url.rstrip("/"), timeout=timeout, auth=_FreshToken())
+        else:
+            self._client = httpx.Client(
+                base_url=base_url.rstrip("/"), timeout=timeout, headers={"Authorization": f"Bearer {secret}"}
+            )
 
     def _post(self, job_id: str, attempt_id: str, action: str, body: dict[str, Any]) -> dict[str, Any]:
         res = self._client.post(f"/internal/v1/worker/jobs/{job_id}/attempts/{attempt_id}/{action}", json=body)
@@ -174,6 +190,7 @@ class Runner:
     def run_forever(self) -> None:
         delay = self.config.poll_min_seconds
         while not self._stop.is_set():
+            touch()
             if self.run_once():
                 delay = self.config.poll_min_seconds
             else:
@@ -283,10 +300,13 @@ class Runner:
 
     def _heartbeat_loop(self, received, ctx, cancel, lease_lost, stop) -> None:
         msg = received.message
+        last_success = time.monotonic()
         while not stop.wait(self.config.heartbeat_seconds):
+            touch()
             try:
                 self._queue.extend(received, self.config.lease_seconds)
                 view = self._api.heartbeat(msg.job_id, msg.attempt_id, self.config.worker_id, **ctx.snapshot())
+                last_success = time.monotonic()
                 if view.get("cancelRequested"):
                     cancel.set()
             except ApiConflict:
@@ -298,6 +318,17 @@ class Runner:
                 cancel.set()
                 return
             except Exception:
+                # A persistent non-409 failure (API down, 500, timeout) means the
+                # lease can no longer be assumed held: once we are past the lease
+                # window without a successful beat, stop and let the handler cancel.
+                if time.monotonic() - last_success > self.config.lease_seconds:
+                    logger.warning(
+                        "Heartbeat has failed past the lease window for %s/%s; treating lease as lost",
+                        msg.job_id, msg.attempt_id,
+                    )
+                    lease_lost.set()
+                    cancel.set()
+                    return
                 logger.warning("Heartbeat failed for %s/%s; will retry", msg.job_id, msg.attempt_id, exc_info=True)
 
 

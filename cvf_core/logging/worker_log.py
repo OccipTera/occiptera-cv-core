@@ -23,17 +23,13 @@ window) — one instance per job, created by the poller.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import re
-import threading
 import time
 from dataclasses import dataclass
 from typing import Any, Callable
 
-from common_logging.publisher import BoundedAsyncPublisher, build_event
 from common_logging.schema import Level, parse_level
-from common_logging.transport import NatsTransport
 
 logger = logging.getLogger(__name__)
 
@@ -293,122 +289,27 @@ def _trailing_int(line: str) -> int:
 
 
 class SyncLogPublisher:
-    """Process-wide sync logging façade for the worker pollers.
+    """Where the legacy shared-volume workers send their curated events.
 
-    The async :class:`BoundedAsyncPublisher` runs on a dedicated daemon
-    loop thread. Per-event publishing is synchronous — ``build_event``,
-    ``rate_limited`` and ``enqueue`` are all sync — so the worker's hot
-    path never blocks on I/O or hops threads.
-
-    When ``enabled=False`` (or NATS is unreachable and the queue is
-    saturated) events are dropped by the publisher's backpressure policy;
-    the caller is responsible for the JSONL outage fallback (the poller
-    writes the file regardless — see plan §3.6).
+    Live delivery now goes through the API (the queue workers post batches to
+    the worker API), so this only hands each event to an optional ``sink``
+    callable. Without a sink events are dropped; the pollers always write the
+    JSONL file as well, which the API tails.
     """
 
-    def __init__(
-        self,
-        service: str,
-        *,
-        enabled: bool = True,
-        url: str | None = None,
-        auth_token: str | None = None,
-        queue_size: int = 1000,
-        error_queue_size: int = 256,
-        batch_size: int = 32,
-        batch_interval_s: float = 0.05,
-        shutdown_flush_s: float = 2.0,
-        transport_factory: Callable[[], Any] | None = None,
-    ) -> None:
+    def __init__(self, service: str, *, sink: Callable[[dict[str, Any]], None] | None = None, **_ignored: Any) -> None:
         self._service = service
-        self._enabled = enabled
-        self._url = url
-        self._auth_token = auth_token
-        self._queue_size = queue_size
-        self._error_queue_size = error_queue_size
-        self._batch_size = batch_size
-        self._batch_interval_s = batch_interval_s
-        self._shutdown_flush_s = shutdown_flush_s
-        self._transport_factory = transport_factory or (
-            lambda: NatsTransport(url=self._url, token=self._auth_token)
-        )
-        self._publisher: BoundedAsyncPublisher | None = None
-        self._loop: asyncio.AbstractEventLoop | None = None
-        self._thread: threading.Thread | None = None
-        self._started = False
+        self._sink = sink
 
     @property
     def enabled(self) -> bool:
-        return self._enabled
-
-    @property
-    def publisher(self) -> BoundedAsyncPublisher | None:
-        return self._publisher
+        return self._sink is not None
 
     def start(self) -> None:
-        """Start the background loop + publisher. Idempotent.
-
-        Never raises: a failure to start (e.g. NATS import problem) leaves
-        the façade in a no-op state — worker logging degrades to the JSONL
-        fallback, it never takes the worker down.
-        """
-        if self._started or not self._enabled:
-            self._started = True
-            return
-        self._started = True
-        ready = threading.Event()
-
-        def _run_loop() -> None:
-            loop = asyncio.new_event_loop()
-            asyncio.set_event_loop(loop)
-            self._loop = loop
-            try:
-                transport = self._transport_factory()
-                self._publisher = BoundedAsyncPublisher(
-                    transport,
-                    queue_size=self._queue_size,
-                    error_queue_size=self._error_queue_size,
-                    batch_size=self._batch_size,
-                    batch_interval_s=self._batch_interval_s,
-                    shutdown_flush_s=self._shutdown_flush_s,
-                )
-                loop.run_until_complete(self._publisher.start())
-                ready.set()
-                loop.run_forever()
-            except Exception:  # noqa: BLE001 - degrade to no-op, never crash the thread
-                logger.exception("Worker log publisher failed to start; logging is file-fallback only")
-                ready.set()
-            finally:
-                try:
-                    loop.close()
-                except Exception:  # noqa: BLE001
-                    pass
-
-        self._thread = threading.Thread(target=_run_loop, name="worker-log-publisher", daemon=True)
-        self._thread.start()
-        # Bound the wait: if the loop thread dies immediately we don't want
-        # the worker to hang at startup.
-        ready.wait(timeout=10.0)
+        return None
 
     def stop(self) -> None:
-        """Bounded graceful flush + loop shutdown. Safe to call twice."""
-        if self._loop is None or self._publisher is None:
-            return
-        loop, publisher = self._loop, self._publisher
-        self._publisher = None
-        try:
-            fut = asyncio.run_coroutine_threadsafe(publisher.stop(), loop)
-            fut.result(timeout=self._shutdown_flush_s + 2.0)
-        except Exception:  # noqa: BLE001 - best-effort shutdown
-            logger.warning("Worker log publisher shutdown did not complete cleanly")
-        try:
-            loop.call_soon_threadsafe(loop.stop)
-        except RuntimeError:  # loop already closed
-            pass
-        if self._thread is not None:
-            self._thread.join(timeout=5.0)
-        self._loop = None
-        self._thread = None
+        return None
 
     def log(
         self,
@@ -421,35 +322,24 @@ class SyncLogPublisher:
         seq: int = 0,
         **metadata: Any,
     ) -> bool:
-        """Publish one event synchronously. Returns False when dropped.
-
-        Never raises: an invalid event or a missing publisher is a no-op
-        (the JSONL fallback in the poller preserves the record).
-        """
-        publisher = self._publisher
-        if publisher is None or not message.strip():
+        """Hand one event to the sink. Returns False when dropped. Never raises."""
+        if self._sink is None or not message.strip():
             return False
         try:
             lvl = parse_level(level)
         except ValueError:
             return False
+        payload: dict[str, Any] = {
+            "service": self._service, "level": lvl.value, "event": event, "message": message,
+            "job_id": job_id, "seq": seq, **metadata,
+        }
+        if tenant_id is not None:
+            payload["tenant_id"] = tenant_id
         try:
-            ev = build_event(
-                self._service,
-                lvl,
-                event,
-                message,
-                job_id=job_id,
-                tenant_id=tenant_id,
-                seq=seq,
-                **metadata,
-            )
-        except ValueError:
-            logger.warning("Rejected invalid worker log event %r", event)
+            self._sink(payload)
+        except Exception:  # noqa: BLE001 - logging must never take a worker down
             return False
-        if ev.level is not Level.DEBUG and publisher.rate_limited(ev):
-            return False
-        return publisher.enqueue(ev)
+        return True
 
 
 _process_publisher: SyncLogPublisher | None = None
@@ -460,16 +350,13 @@ def get_worker_publisher(service: str, **kwargs: Any) -> SyncLogPublisher:
     global _process_publisher
     if _process_publisher is None:
         _process_publisher = SyncLogPublisher(service, **kwargs)
-        _process_publisher.start()
     return _process_publisher
 
 
 def reset_worker_publisher() -> None:
-    """Stop and clear the process publisher (tests)."""
+    """Clear the process publisher (tests)."""
     global _process_publisher
-    if _process_publisher is not None:
-        _process_publisher.stop()
-        _process_publisher = None
+    _process_publisher = None
 
 
 __all__ = [
