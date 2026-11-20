@@ -68,6 +68,9 @@ def build_runner() -> Runner:
         from workers.handlers.quality import run_quality
 
         handlers[JobKind.QUALITY_RUN] = run_quality
+        from workers.handlers.export import run_export
+
+        handlers[JobKind.DATASET_EXPORT] = run_export
     if "jobs-training" in queues:
         from workers.handlers.training import run_training
 
