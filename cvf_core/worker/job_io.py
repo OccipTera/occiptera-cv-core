@@ -134,15 +134,39 @@ def _blob_client():
     return build_blob_client(load_settings())
 
 
-def _publish_dataset(request: dict, job_id: str, log_file: Path, delete_missing: bool = True) -> None:
+# What the user decided about frames belongs to the frames, not to one tracking run: a full replace of the dataset keeps it.
+_CARRIED_REVIEW_FILES = ("review/exclusions.json",)
+
+
+def _carry_over_review_files(container: str, job_id: str, source_dir: Path) -> None:
+    """Copy the user's excluded frames from the stored dataset into the one about to replace it, so they are not deleted with it."""
+    from foundry_api.blob import keys
+
+    for relative in _CARRIED_REVIEW_FILES:
+        target = source_dir / relative
+        if target.exists():
+            continue
+        try:
+            payload = _blob_client().download_bytes(container, keys.dataset_key(job_id, relative))
+        except FileNotFoundError:
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(payload)
+
+
+def _publish_dataset(
+    request: dict, job_id: str, log_file: Path, delete_missing: bool = True, delete_paths: tuple[str, ...] = ()
+) -> None:
     from foundry_api.blob import StagingArea, keys
     from foundry_api.config import load_settings
 
     settings = load_settings()
     container = request.get("dataset_container") or settings.blob.dataset_container
     source_dir = Path(request["output_dir"])
+    if delete_missing:
+        _carry_over_review_files(container, job_id, source_dir)
     uploaded = StagingArea(_blob_client(), settings).publish_directory(
-        container, keys.dataset_prefix(job_id), source_dir, delete_missing=delete_missing
+        container, keys.dataset_prefix(job_id), source_dir, delete_missing=delete_missing, delete_paths=delete_paths
     )
     if uploaded == 0 and not _blob_client().list_blobs(
         container, keys.dataset_prefix(job_id)
