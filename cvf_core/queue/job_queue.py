@@ -15,7 +15,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from typing import Callable, Protocol
 
-from foundry_api.dispatch.messages import JobMessage, poison_queue_for
+from cvf_core.queue.messages import JobMessage, poison_queue_for
 
 logger = logging.getLogger(__name__)
 

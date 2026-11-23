@@ -7,7 +7,7 @@ Identity is carried by the frontend's OIDC id_token:
   the issuer's JWKS, then the claim checks (``iss``/``aud``/``exp``/``nbf``).
 
 :func:`extract_identity` returns a verified
-:class:`~auth_core.models.ExternalIdentity` or raises
+:class:`~cvf_core.auth.models.ExternalIdentity` or raises
 :class:`IdentityValidationError`.
 
 This module is service-agnostic: it takes an :class:`AuthConfig` (plain
@@ -28,7 +28,7 @@ from typing import Any
 
 import jwt
 
-from auth_core.models import ExternalIdentity
+from cvf_core.auth.models import ExternalIdentity
 
 logger = logging.getLogger(__name__)
 

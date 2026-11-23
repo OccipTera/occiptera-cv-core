@@ -1,4 +1,4 @@
-"""Pytest path setup for the common_logging suite."""
+"""Pytest path setup for the cvf_core.logging suite."""
 
 from __future__ import annotations
 

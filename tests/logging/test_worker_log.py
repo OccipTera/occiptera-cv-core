@@ -3,8 +3,8 @@ API) and the small sink-based publisher the legacy pollers use."""
 
 import time
 
-from common_logging.schema import Level
-from common_logging.worker_log import (
+from cvf_core.logging.schema import Level
+from cvf_core.logging.worker_log import (
     SyncLogPublisher,
     WorkerEventMapper,
     get_worker_publisher,

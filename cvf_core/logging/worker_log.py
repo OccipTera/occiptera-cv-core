@@ -29,7 +29,7 @@ import time
 from dataclasses import dataclass
 from typing import Any, Callable
 
-from common_logging.schema import Level, parse_level
+from cvf_core.logging.schema import Level, parse_level
 
 logger = logging.getLogger(__name__)
 

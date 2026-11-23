@@ -1,7 +1,7 @@
 """Azure Blob Storage layer (leaf package).
 
 Holds the single :class:`BlobClient` (the only place the Azure Blob SDK is
-touched), the key layout (:mod:`foundry_api.blob.keys`), the local
+touched), the key layout (:mod:`cvf_core.blob.keys`), the local
 :class:`StagingArea` (blob -> local file for the GPU workers).
 
 This is a **leaf** package (like ``cache/``) — it imports only ``config`` and
@@ -11,12 +11,12 @@ import through the DI container.
 
 from __future__ import annotations
 
-from foundry_api.blob.client import BlobClient, BlobStorageError
-from foundry_api.blob.staging import StagingArea
-from foundry_api.config import Settings
+from cvf_core.blob.client import BlobClient, BlobStorageError
+from cvf_core.blob.staging import StagingArea
+from cvf_core.settings import HasBlobSettings
 
 
-def build_blob_client(settings: Settings) -> BlobClient:
+def build_blob_client(settings: HasBlobSettings) -> BlobClient:
     """Construct the real blob client from settings."""
     return BlobClient(settings.blob)
 

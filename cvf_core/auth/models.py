@@ -1,6 +1,6 @@
 """Shared identity models (plan CENTRALIZED-LOGGING-PLAN.md — service split).
 
-Moved out of ``foundry_api.models`` so that every backend service (the
+Moved out of ``cvf_core.domain.models`` so that every backend service (the
 Tracking API, the Log Gateway, the Log Archiver) can authenticate and
 resolve users through the same types without importing each other.
 

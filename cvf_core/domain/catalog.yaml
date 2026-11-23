@@ -1,6 +1,6 @@
 # Models the product offers. Edit this file to add or retire a model; nothing else
 # in the code lists model names. Each entry is validated when it is first read
-# (foundry_api/catalog.py), so a typo fails loudly instead of at run time.
+# (cvf_core/domain/catalog.py), so a typo fails loudly instead of at run time.
 version: 1
 
 # SAM 2 trackers. Checkpoints live in the worker's checkpoint folder (SAM2_CHECKPOINT_DIR). The

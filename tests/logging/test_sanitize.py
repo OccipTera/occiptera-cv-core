@@ -5,7 +5,7 @@ is that these never reach an event.
 """
 
 
-from common_logging.sanitize import (
+from cvf_core.logging.sanitize import (
     ERROR_CATEGORIES,
     SanitizationStats,
     allowed_metadata_keys,

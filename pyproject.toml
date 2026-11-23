@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=75"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "occiptera-cv-core"
+version = "0.1.0"
+description = "Code the API and the workers share: queue messages, blob access, settings, domain rules, auth and logging."
+requires-python = ">=3.12"
+# Names only: each service pins the exact versions (with hashes) in its own lock file.
+dependencies = [
+  "azure-identity",
+  "azure-storage-blob",
+  "azure-storage-queue",
+  "cryptography",
+  "numpy",
+  "pillow",
+  "pydantic",
+  "pyjwt",
+  "pyyaml",
+  "starlette",
+]
+
+[tool.setuptools.packages.find]
+include = ["cvf_core*"]
+
+[tool.setuptools.package-data]
+"cvf_core.settings" = ["defaults.json"]
+"cvf_core.domain" = ["catalog.yaml"]

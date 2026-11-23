@@ -17,9 +17,9 @@ import signal
 import socket
 import time
 
-from foundry_api.config.tunables import get_tunables
-from foundry_api.dispatch.job_queue import AzureJobQueue
-from foundry_api.dispatch.messages import JobKind
+from cvf_core.queue.job_queue import AzureJobQueue
+from cvf_core.queue.messages import JobKind
+from cvf_core.settings.tunables import get_tunables
 from workers.envconfig import env_float, env_list, env_str, worker_mode
 from workers.runner import HttpWorkerApi, Runner, RunnerConfig
 

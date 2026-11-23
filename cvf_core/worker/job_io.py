@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path, PurePosixPath
 
-from common_logging.worker_log import get_worker_publisher
+from cvf_core.logging.worker_log import get_worker_publisher
 from workers.envconfig import env_str
 
 WORKER_LOG_SERVICE = "tracking-worker"
@@ -128,10 +128,10 @@ VIDEO_CACHE_DIR = Path(
 
 @lru_cache(maxsize=1)
 def _blob_client():
-    from foundry_api.blob import build_blob_client
-    from foundry_api.config import load_settings
+    from cvf_core.blob import build_blob_client
+    from cvf_core.settings import load_worker_settings
 
-    return build_blob_client(load_settings())
+    return build_blob_client(load_worker_settings())
 
 
 # What the user decided about frames belongs to the frames, not to one tracking run: a full replace of the dataset keeps it.
@@ -140,7 +140,7 @@ _CARRIED_REVIEW_FILES = ("review/exclusions.json",)
 
 def _carry_over_review_files(container: str, job_id: str, source_dir: Path) -> None:
     """Copy the user's excluded frames from the stored dataset into the one about to replace it, so they are not deleted with it."""
-    from foundry_api.blob import keys
+    from cvf_core.blob import keys
 
     for relative in _CARRIED_REVIEW_FILES:
         target = source_dir / relative
@@ -157,10 +157,10 @@ def _carry_over_review_files(container: str, job_id: str, source_dir: Path) -> N
 def _publish_dataset(
     request: dict, job_id: str, log_file: Path, delete_missing: bool = True, delete_paths: tuple[str, ...] = ()
 ) -> None:
-    from foundry_api.blob import StagingArea, keys
-    from foundry_api.config import load_settings
+    from cvf_core.blob import StagingArea, keys
+    from cvf_core.settings import load_worker_settings
 
-    settings = load_settings()
+    settings = load_worker_settings()
     container = request.get("dataset_container") or settings.blob.dataset_container
     source_dir = Path(request["output_dir"])
     if delete_missing:
@@ -186,13 +186,13 @@ def _resolve_video_local(request: dict, job_id: str, log_file: Path, tenant_id: 
 
     The video is downloaded from Blob Storage to a disposable local cache.
     """
-    from foundry_api.config import load_settings
+    from cvf_core.settings import load_worker_settings
 
     video_key = request.get("video_key")
     key_path = PurePosixPath(str(video_key or ""))
     if key_path.is_absolute() or ".." in key_path.parts or len(key_path.parts) != 2:
         raise ValueError(f"Invalid job-scoped video key for job {job_id}")
-    container = request.get("video_container") or load_settings().blob.video_container
+    container = request.get("video_container") or load_worker_settings().blob.video_container
     cache_path = VIDEO_CACHE_DIR / job_id / key_path.name
     VIDEO_CACHE_DIR.mkdir(parents=True, exist_ok=True)
     if key_path.parts[0] != job_id:

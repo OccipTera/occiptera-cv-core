@@ -10,8 +10,8 @@ not.
 
 import threading
 
-from foundry_api.dispatch.job_queue import ReceivedMessage
-from foundry_api.dispatch.messages import JobKind, JobMessage
+from cvf_core.queue.job_queue import ReceivedMessage
+from cvf_core.queue.messages import JobKind, JobMessage
 from workers.runner import RunContext, Runner, RunnerConfig
 
 

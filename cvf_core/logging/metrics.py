@@ -12,7 +12,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
-from common_logging.sanitize import SanitizationStats
+from cvf_core.logging.sanitize import SanitizationStats
 
 
 @dataclass

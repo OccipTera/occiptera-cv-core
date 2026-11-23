@@ -348,11 +348,11 @@ def _now_iso() -> str:
 # ---------------------------------------------------------------------------
 # Authentication / user identity (plan AUTH-USER-MANAGEMENT-PLAN.md §2.4)
 # ---------------------------------------------------------------------------
-# The identity types now live in the shared ``auth_core`` package so the Log
+# The identity types now live in the shared ``cvf_core.auth`` package so the Log
 # Gateway (and later the Log Archiver) can authenticate with the same types
 # without importing foundry_api. Re-exported here for backward compatibility
-# with existing imports (``from foundry_api.models import User``).
-from auth_core.models import (  # noqa: E402
+# with existing imports (``from cvf_core.domain.models import User``).
+from cvf_core.auth.models import (  # noqa: E402
     USER_STATUS_ACTIVE,
     USER_STATUS_SUSPENDED,
     USER_STATUSES,

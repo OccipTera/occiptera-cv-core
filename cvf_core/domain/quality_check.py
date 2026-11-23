@@ -18,7 +18,7 @@ Expected visibility is derived per frame from each object's ``start_frame``
 
 Can also be run standalone for debugging:
 
-    python -m foundry_api.quality_check <request.json> <result.json>
+    python -m cvf_core.domain.quality_check <request.json> <result.json>
 
 where ``request.json`` is ``{"dataset_dir": "...", "objects": [ ... ]}``.
 """
@@ -36,8 +36,8 @@ from typing import Any
 import numpy as np
 from PIL import Image
 
-from foundry_api.config.tunables import get_tunables
-from foundry_api.overrides import MASK_FOREGROUND_THRESHOLD
+from cvf_core.domain.overrides import MASK_FOREGROUND_THRESHOLD
+from cvf_core.settings.tunables import get_tunables
 
 logger = logging.getLogger(__name__)
 
@@ -500,9 +500,9 @@ def perform_quality_check(
 
 
 def main() -> int:
-    """Standalone entry point: ``python -m foundry_api.quality_check <request.json> <result.json>``."""
+    """Standalone entry point: ``python -m cvf_core.domain.quality_check <request.json> <result.json>``."""
     if len(sys.argv) < 3:
-        print("Usage: python -m foundry_api.quality_check <request.json> <result.json>")
+        print("Usage: python -m cvf_core.domain.quality_check <request.json> <result.json>")
         return 2
 
     request = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))

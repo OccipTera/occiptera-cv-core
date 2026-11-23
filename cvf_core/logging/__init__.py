@@ -1,4 +1,4 @@
-"""common_logging - the event schema, sanitizer and worker line mapper.
+"""cvf_core.logging - the event schema, sanitizer and worker line mapper.
 
 Live log delivery is the API's job now (Redis Streams + SSE); this package only
 keeps the pieces both the API and the workers still share:
@@ -11,10 +11,10 @@ keeps the pieces both the API and the workers still share:
 
 from __future__ import annotations
 
-from common_logging.metrics import PublisherMetrics
-from common_logging.sanitize import SanitizationStats, redact
-from common_logging.schema import Level, LogEvent, new_event_id, parse_level
-from common_logging.worker_log import (
+from cvf_core.logging.metrics import PublisherMetrics
+from cvf_core.logging.sanitize import SanitizationStats, redact
+from cvf_core.logging.schema import Level, LogEvent, new_event_id, parse_level
+from cvf_core.logging.worker_log import (
     MappedEvent,
     SyncLogPublisher,
     WorkerEventMapper,

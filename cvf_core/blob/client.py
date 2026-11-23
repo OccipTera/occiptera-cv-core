@@ -28,8 +28,8 @@ from azure.core.exceptions import (
 )
 from azure.storage.blob import BlobBlock, BlobServiceClient, ContentSettings
 
-from foundry_api.config import BlobSettings
-from foundry_api.config.tunables import get_tunables
+from cvf_core.settings import BlobSettings
+from cvf_core.settings.tunables import get_tunables
 
 logger = logging.getLogger(__name__)
 

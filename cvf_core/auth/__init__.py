@@ -1,21 +1,21 @@
-"""auth_core — the shared authentication pipeline for every backend service.
+"""cvf_core.auth — the shared authentication pipeline for every backend service.
 
 Moved out of ``foundry_api.auth`` so the Tracking API, the Log Gateway and
 the Log Archiver all authenticate with the exact same code (plan
 CENTRALIZED-LOGGING-PLAN.md — service split):
 
-- :mod:`auth_core.models` — ``User`` / ``ExternalIdentity`` dataclasses.
-- :mod:`auth_core.claims` — OIDC Bearer validation (JWKS) + the
+- :mod:`cvf_core.auth.models` — ``User`` / ``ExternalIdentity`` dataclasses.
+- :mod:`cvf_core.auth.claims` — OIDC Bearer validation (JWKS) + the
   :class:`AuthConfig` plain-value settings.
-- :mod:`auth_core.ownership` — the pure ``user_owns_job`` predicate.
-- :mod:`auth_core.pipeline` — the Starlette middleware + WebSocket
+- :mod:`cvf_core.auth.ownership` — the pure ``user_owns_job`` predicate.
+- :mod:`cvf_core.auth.pipeline` — the Starlette middleware + WebSocket
   authentication, parameterized by an injected ``user_resolver``.
 
 Storage-backed user management (``UserService``) stays in the Tracking API:
 it owns the user/identity tables. Other services inject their own resolver.
 """
 
-from auth_core.claims import (
+from cvf_core.auth.claims import (
     AuthConfig,
     IdentityValidationError,
     bearer_token_exp_seconds,
@@ -23,15 +23,15 @@ from auth_core.claims import (
     extract_identity,
     validate_bearer,
 )
-from auth_core.models import (
+from cvf_core.auth.models import (
     USER_STATUS_ACTIVE,
     USER_STATUS_SUSPENDED,
     USER_STATUSES,
     ExternalIdentity,
     User,
 )
-from auth_core.ownership import user_owns_job
-from auth_core.pipeline import (
+from cvf_core.auth.ownership import user_owns_job
+from cvf_core.auth.pipeline import (
     AuthConfigProvider,
     AuthPipelineMiddleware,
     UserResolver,

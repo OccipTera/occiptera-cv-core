@@ -16,7 +16,7 @@ from typing import Any, Callable
 
 import yaml
 
-from foundry_api.config.tunables import get_tunables
+from cvf_core.settings.tunables import get_tunables
 
 
 def materialize_training_images(

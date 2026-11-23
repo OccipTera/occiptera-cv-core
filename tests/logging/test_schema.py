@@ -5,7 +5,7 @@ import time
 
 import pytest
 
-from common_logging.schema import (
+from cvf_core.logging.schema import (
     Level,
     LogEvent,
     event_id_timestamp,

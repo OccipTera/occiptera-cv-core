@@ -18,8 +18,8 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any, Callable, Protocol
 
-from foundry_api.dispatch.job_queue import JobQueue, ReceivedMessage
-from foundry_api.dispatch.messages import JobKind
+from cvf_core.queue.job_queue import JobQueue, ReceivedMessage
+from cvf_core.queue.messages import JobKind
 from workers.events import EventBuffer
 from workers.liveness import touch
 

@@ -13,7 +13,7 @@ and resolves the caller. Steps, in order:
 The pipeline is injected with two collaborators so it works for ANY service
 (the Tracking API, the Log Gateway, ...) without importing them:
 
-- ``auth_config`` — an :class:`auth_core.claims.AuthConfig` (or a zero-arg
+- ``auth_config`` — an :class:`cvf_core.auth.claims.AuthConfig` (or a zero-arg
   callable returning one, so a reloaded settings object is picked up).
 - ``user_resolver`` — ``async (identity) -> User``; raise
   :class:`UserSuspendedError` for a suspended account.
@@ -36,13 +36,13 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import JSONResponse
 from starlette.websockets import WebSocket
 
-from auth_core.claims import (
+from cvf_core.auth.claims import (
     AuthConfig,
     IdentityValidationError,
     InsufficientScopeError,
     extract_identity,
 )
-from auth_core.models import User
+from cvf_core.auth.models import User
 
 logger = logging.getLogger(__name__)
 

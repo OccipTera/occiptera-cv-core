@@ -25,15 +25,15 @@ import time
 from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 
-from foundry_api.blob import keys
-from foundry_api.blob.client import BlobClient
-from foundry_api.config import Settings
+from cvf_core.blob import keys
+from cvf_core.blob.client import BlobClient
+from cvf_core.settings import HasStagingSettings
 
 logger = logging.getLogger(__name__)
 
 
 class StagingArea:
-    def __init__(self, client: BlobClient, settings: Settings) -> None:
+    def __init__(self, client: BlobClient, settings: HasStagingSettings) -> None:
         self._client = client
         self._settings = settings
         self._root = Path(settings.upload_dir) / "staging"

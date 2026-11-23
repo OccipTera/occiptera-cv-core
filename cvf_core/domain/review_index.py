@@ -20,7 +20,7 @@ from typing import Any
 
 from PIL import Image
 
-from foundry_api.overrides import _MASK_NAME, _class_by_object, _mask_bbox
+from cvf_core.domain.overrides import _MASK_NAME, _class_by_object, _mask_bbox
 
 INDEX_KEY = "review/index.json"
 VERSION = 1
