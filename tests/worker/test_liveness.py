@@ -3,7 +3,7 @@
 import os
 import time
 
-from workers import liveness
+from cvf_core.worker import liveness
 
 
 def test_a_touched_file_is_fresh_and_a_missing_one_is_not_alive(tmp_path, monkeypatch):
@@ -33,7 +33,7 @@ def test_touching_never_raises_even_when_the_folder_is_missing(tmp_path, monkeyp
 def test_the_runner_touches_the_file_each_poll_and_each_heartbeat():
     import inspect
 
-    from workers import runner
+    from cvf_core.worker import runner
 
     assert "touch()" in inspect.getsource(runner.Runner.run_forever)
     assert "touch()" in inspect.getsource(runner.Runner._heartbeat_loop)

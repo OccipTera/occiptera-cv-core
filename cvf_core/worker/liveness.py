@@ -2,7 +2,7 @@
 
 The runner touches the file every time it polls the queue and every time it sends a heartbeat for a running job, so
 a worker that is idle or busy for hours keeps it fresh, while one that is stuck stops touching it. The container's
-health check runs ``python -m workers.liveness`` and fails when the file is missing or older than ``--max-age``.
+health check runs ``python -m cvf_core.worker.liveness`` and fails when the file is missing or older than ``--max-age``.
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from workers.envconfig import env_str
+from cvf_core.worker.envconfig import env_str
 
 
 def liveness_path() -> Path:

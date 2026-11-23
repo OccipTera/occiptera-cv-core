@@ -5,15 +5,10 @@ from functools import lru_cache
 from pathlib import Path, PurePosixPath
 
 from cvf_core.logging.worker_log import get_worker_publisher
-from workers.envconfig import env_str
+from cvf_core.worker.envconfig import env_str
 
 WORKER_LOG_SERVICE = "tracking-worker"
 
-# This file lives in backend/workers/services/; the one-shot workers it spawns
-# are its siblings one level up in backend/workers/, and the repo root (and the
-# local default jobs dir) is two levels up.
-SERVICE_DIR = Path(__file__).resolve().parent
-WORKER_DIR = SERVICE_DIR.parent
 MAX_CAPTURED_OUTPUT_LINES = 200
 
 

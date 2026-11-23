@@ -12,7 +12,7 @@ import threading
 
 from cvf_core.queue.job_queue import ReceivedMessage
 from cvf_core.queue.messages import JobKind, JobMessage
-from workers.runner import RunContext, Runner, RunnerConfig
+from cvf_core.worker.runner import RunContext, Runner, RunnerConfig
 
 
 class FakeQueue:

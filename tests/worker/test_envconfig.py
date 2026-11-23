@@ -1,6 +1,6 @@
 import pytest
 
-from workers.envconfig import env_flag
+from cvf_core.worker.envconfig import env_flag
 
 
 def test_env_flag_parses_booleans_strictly(monkeypatch):

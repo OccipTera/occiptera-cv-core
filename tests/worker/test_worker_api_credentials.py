@@ -4,7 +4,7 @@ import functools
 
 import httpx
 
-from workers.runner import HttpWorkerApi
+from cvf_core.worker.runner import HttpWorkerApi
 
 
 def _api(monkeypatch, seen: list[str], **kwargs) -> HttpWorkerApi:

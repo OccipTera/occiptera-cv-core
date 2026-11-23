@@ -1,11 +1,14 @@
-"""Worker entry point for queue dispatch (plan 03).
+"""The queue worker loop every worker service runs (plan 03).
 
-    python -m workers.main
+A service package calls :func:`run_worker` from its own ``main`` with the queues it consumes and the handlers it
+registers, so the tracking image never imports Ultralytics and the training image never imports SAM 2:
+
+    python -m media_worker.main | tracking_worker.main | training_worker.main
 
 Environment: ``WORKER_API_URL``, ``WORKER_SHARED_SECRET`` (local) or ``WORKER_API_SCOPE`` (cloud, e.g.
 ``api://<api app id>/.default``),
 ``AZURE_QUEUE_CONNECTION_STRING`` (or ``AZURE_QUEUE_ACCOUNT_URL``),
-``WORKER_QUEUES`` (comma list, default ``jobs-tracking,jobs-reanchor``) and ``WORKER_MODE``
+``WORKER_QUEUES`` (comma list; each service has its own default) and ``WORKER_MODE``
 (``loop`` keeps polling; ``single`` handles one message and exits).
 """
 
@@ -16,17 +19,22 @@ import os
 import signal
 import socket
 import time
+from typing import Callable
 
 from cvf_core.queue.job_queue import AzureJobQueue
 from cvf_core.queue.messages import JobKind
 from cvf_core.settings.tunables import get_tunables
-from workers.envconfig import env_float, env_list, env_str, worker_mode
-from workers.runner import HttpWorkerApi, Runner, RunnerConfig
+from cvf_core.worker.envconfig import env_float, env_list, env_str, worker_mode
+from cvf_core.worker.runner import HttpWorkerApi, Runner, RunnerConfig
 
-logger = logging.getLogger("workers.main")
+logger = logging.getLogger("cvf_core.worker.main")
+
+# A service's handlers by job kind. Built lazily so heavy imports happen only in the service that needs them.
+HandlerLoader = Callable[[], dict[JobKind, Callable]]
 
 
-def build_runner() -> Runner:
+def build_runner(default_queues: str, handler_loader: HandlerLoader) -> Runner:
+    """Wire the queue, the worker API and the handlers a service registers (see ``run_worker``)."""
     tunables = get_tunables()
     connection = env_str("AZURE_QUEUE_CONNECTION_STRING")
     account_url = env_str("AZURE_QUEUE_ACCOUNT_URL")
@@ -49,32 +57,10 @@ def build_runner() -> Runner:
         credential=credential,
         prefix=tunables.dispatch_queue_prefix,
     )
-    queues = env_list("WORKER_QUEUES", "jobs-tracking,jobs-reanchor")
+    queues = env_list("WORKER_QUEUES", default_queues)
     queue.ensure_queues(queues + [q + "-poison" for q in queues])
 
-    # Register only the handlers whose queues this worker consumes: the
-    # tracking image carries SAM 2, the training image carries Ultralytics.
-    handlers = {}
-    if {"jobs-tracking", "jobs-reanchor"} & set(queues):
-        from workers.handlers.reanchor import run_reanchor
-        from workers.handlers.tracking import run_tracking
-
-        handlers[JobKind.TRACKING_RUN] = run_tracking
-        handlers[JobKind.REANCHOR_RUN] = run_reanchor
-    if "jobs-media" in queues:
-        from workers.handlers.probe import run_probe
-
-        handlers[JobKind.MEDIA_PROBE] = run_probe
-        from workers.handlers.quality import run_quality
-
-        handlers[JobKind.QUALITY_RUN] = run_quality
-        from workers.handlers.export import run_export
-
-        handlers[JobKind.DATASET_EXPORT] = run_export
-    if "jobs-training" in queues:
-        from workers.handlers.training import run_training
-
-        handlers[JobKind.TRAINING_RUN] = run_training
+    handlers = handler_loader()
     config = RunnerConfig(
         lease_seconds=tunables.dispatch_lease_seconds,
         heartbeat_seconds=tunables.dispatch_heartbeat_seconds,
@@ -93,11 +79,12 @@ def build_runner() -> Runner:
     return Runner(queue, api, handlers, queues, config)
 
 
-def main() -> None:
+def run_worker(default_queues: str, handler_loader: HandlerLoader) -> None:
+    """Run a worker service until it is told to stop (or, in ``single`` mode, until it has handled one message)."""
     logging.basicConfig(
         level=env_str("LOG_LEVEL", "INFO").upper(), format="%(asctime)s %(levelname)s %(name)s: %(message)s"
     )
-    runner = build_runner()
+    runner = build_runner(default_queues, handler_loader)
     signal.signal(signal.SIGTERM, lambda *_: runner.stop())
     signal.signal(signal.SIGINT, lambda *_: runner.stop())
     mode = worker_mode()
@@ -109,7 +96,3 @@ def main() -> None:
             time.sleep(1)
     else:
         runner.run_forever()
-
-
-if __name__ == "__main__":
-    main()

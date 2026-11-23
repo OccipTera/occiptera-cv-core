@@ -20,8 +20,8 @@ from typing import Any, Callable, Protocol
 
 from cvf_core.queue.job_queue import JobQueue, ReceivedMessage
 from cvf_core.queue.messages import JobKind
-from workers.events import EventBuffer
-from workers.liveness import touch
+from cvf_core.worker.events import EventBuffer
+from cvf_core.worker.liveness import touch
 
 logger = logging.getLogger(__name__)
 
