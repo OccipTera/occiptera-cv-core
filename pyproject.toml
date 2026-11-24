@@ -5,7 +5,8 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "occiptera-cv-core"
 version = "0.1.0"
-description = "Code the API and the workers share: queue messages, blob access, settings, domain rules, auth and logging."
+description = "Code the API and the workers share: queue messages, blob access, settings, domain rules, auth, logging and the worker runtime."
+readme = "README.md"
 requires-python = ">=3.12"
 # Names only: each service pins the exact versions (with hashes) in its own lock file.
 dependencies = [
@@ -13,6 +14,7 @@ dependencies = [
   "azure-storage-blob",
   "azure-storage-queue",
   "cryptography",
+  "httpx",
   "numpy",
   "pillow",
   "pydantic",
@@ -21,9 +23,29 @@ dependencies = [
   "starlette",
 ]
 
+[project.optional-dependencies]
+test = ["pytest", "ruff"]
+
 [tool.setuptools.packages.find]
 include = ["cvf_core*"]
 
 [tool.setuptools.package-data]
 "cvf_core.settings" = ["defaults.json"]
 "cvf_core.domain" = ["catalog.yaml"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+extend-exclude = ["__pycache__"]
+
+[tool.ruff.lint]
+# I: import order, N: PEP 8 naming, TID252: ban relative parent imports.
+select = ["E", "F", "I", "N", "TID252", "UP"]
+ignore = ["E501"]
+
+[tool.ruff.lint.per-file-ignores]
+"**/tests/**" = ["N802"]

@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [development, main]
+  workflow_call:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -e ".[test]"
+      - name: Defect lint
+        run: ruff check --select E9,F63,F7,F82,F401,I .
+      - name: Tests
+        run: python -m pytest -q
+      - name: The package builds and carries its data files
+        run: |
+          pip install build
+          python -m build --wheel --outdir dist
+          python - <<'PY'
+          import glob, zipfile
+          names = zipfile.ZipFile(glob.glob("dist/*.whl")[0]).namelist()
+          for needed in ("cvf_core/settings/defaults.json", "cvf_core/domain/catalog.yaml"):
+              assert needed in names, f"{needed} is missing from the wheel"
+          PY
