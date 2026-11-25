@@ -14,4 +14,4 @@ and test fakes (`cvf_core.testing`).
 2. Make focused changes; add or update tests for changed behaviour; never say a test passed unless you ran it.
 3. Never read environment variables outside `cvf_core/settings/` and `cvf_core/worker/envconfig.py`.
 4. Never put secrets or machine-specific paths in committed files.
-5. Commit messages never mention an AI tool and carry no `Co-Authored-By` trailer. Do not push.
+5. Commit messages never mention an AI tool and carry no `Co-Authored-By` trailer. Do not push, and do not touch `development` or `main`; you work only on `qwen/lane-1`.
