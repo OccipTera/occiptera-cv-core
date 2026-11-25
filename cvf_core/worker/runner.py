@@ -1,4 +1,4 @@
-"""Queue-driven worker runtime (plan 03 §4.5).
+"""Queue-driven worker runtime.
 
 One loop for every job kind: receive a message, claim the run through the
 worker API, run the handler while a heartbeat thread keeps the queue message

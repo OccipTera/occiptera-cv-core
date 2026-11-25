@@ -1,4 +1,4 @@
-"""The dataset quality check itself (plan 06 §3.6): pure file work, no services.
+"""The dataset quality check itself: pure file work, no services.
 
 Per-frame checks (CPU-only, no GPU / SAM2 dependencies):
 
@@ -226,8 +226,8 @@ def apply_exclusions_to_disk(
 ) -> dict[str, Any]:
     """Materialize the pending reviewer exclusions onto the mask/label files.
 
-    .. warning:: DESTRUCTIVE and no longer called by the quality-check run
-       (plan 01 D1). Exclusions are metadata applied at consume time; kept
+    .. warning:: DESTRUCTIVE and no longer called by the quality-check run.
+       Exclusions are metadata applied at consume time; kept
        only for explicit, operator-driven pruning and its existing tests.
 
     The reviewer's ignore / not-visible actions are **flag-only** (they only

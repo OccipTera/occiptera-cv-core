@@ -39,7 +39,7 @@ EVENT_METADATA_ALLOWLIST: dict[str, frozenset[str]] = {
         {
             "duration_seconds",
             "frame_count",
-            # Automated quality-check outcome (flattened; plan Phase 6).
+            # Automated quality-check outcome (flattened).
             "quality_status",
             "quality_totalFrames",
             "quality_goodFrames",
@@ -70,7 +70,7 @@ EVENT_METADATA_ALLOWLIST: dict[str, frozenset[str]] = {
     # Training (API + worker poller). ``status`` (the run's current stage:
     # PREPARING/TRAINING/…) and ``percent`` (the progress bar) are carried on
     # every training event so the Log Gateway consumer can render the stage +
-    # bar without a round-trip (plan CENTRALIZED-LOGGING-PLAN.md Phase 6).
+    # bar without a round-trip.
     "training.started": frozenset({"model_id", "task_type", "device", "status", "percent"}),
     "training.progress": frozenset({"percent", "epoch", "epochs_total", "status"}),
     "training.completed": frozenset({"model_id", "epoch_count", "modelPath", "status", "percent"}),

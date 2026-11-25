@@ -1,4 +1,4 @@
-"""Validated, documented tunables (plan 09).
+"""Validated, documented tunables.
 
 Every deployment-dependent or business-tunable value that used to be a literal
 in the code is declared once here: environment variable, type, default, bounds

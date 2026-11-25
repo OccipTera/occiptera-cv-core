@@ -219,8 +219,8 @@ class TrackingJob:
     # field existed load as None. The `status` map is optional: it is derived
     # from `completed` at read time when absent.
     steps: dict[str, Any] | None = None
-    # Owning user (plan AUTH-FULL-PIPELINE-AND-USER-SCOPING-PLAN.md): the
-    # internal user_id stamped at creation from the pipeline-resolved caller.
+    # Owning user: the internal user_id stamped at creation from the
+    # pipeline-resolved caller.
     # The ONLY ownership column in the data model — every other table is
     # reached through the job (partition key or jobId reference). Legacy rows
     # (field absent) load as 0 and are invisible to every user.
@@ -344,7 +344,7 @@ def _now_iso() -> str:
 
 
 # ---------------------------------------------------------------------------
-# Authentication / user identity (plan AUTH-USER-MANAGEMENT-PLAN.md §2.4)
+# Authentication / user identity
 # ---------------------------------------------------------------------------
 # The identity types now live in the shared ``cvf_core.auth`` package so the Log
 # Gateway (and later the Log Archiver) can authenticate with the same types

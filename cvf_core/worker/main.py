@@ -1,4 +1,4 @@
-"""The queue worker loop every worker service runs (plan 03).
+"""The queue worker loop every worker service runs.
 
 A service package calls :func:`run_worker` from its own ``main`` with the queues it consumes and the handlers it
 registers, so the tracking image never imports Ultralytics and the training image never imports SAM 2:

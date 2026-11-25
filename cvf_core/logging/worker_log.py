@@ -13,8 +13,8 @@ this module provides:
 2. :class:`WorkerEventMapper` — the curation layer that turns raw worker
    subprocess output (tqdm bars, ``Video:``/``Frame N:``/``Completed x/y``
    lines, warnings, errors) into stable catalogue events. This is the
-   former API-side ``_LogCurator`` moved verbatim into the common client
-   (plan §3.6): the worker knows its own output, so the mapping lives with
+   former API-side ``_LogCurator`` moved verbatim into the common client:
+   the worker knows its own output, so the mapping lives with
    the worker, and the API no longer reverse-engineers it.
 
 The mapper is stateful per job (progress totals, FPS estimate, throttle
@@ -66,7 +66,7 @@ class MappedEvent:
 
 
 class WorkerEventMapper:
-    """Turns raw worker log lines into catalogue events (plan §3.6/§4).
+    """Turns raw worker log lines into catalogue events.
 
     Progress discipline (unchanged from the API curator that this
     replaces): per-frame lines update state but emit nothing; a progress
