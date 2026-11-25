@@ -213,7 +213,7 @@ def _class_by_object(dataset_dir: Path) -> dict[int, int]:
 
 
 def frame_boxes(dataset_dir: Path | str, frame: int) -> list[dict[str, Any]]:
-    """Per-object boxes for one frame, mask-anchored (plan D2).
+    """Per-object boxes for one frame, mask-anchored.
 
     Returns ``[{"objectId": int, "bbox": [x, y, w, h]}, ...]`` in source-video
     pixels, one entry per object that has a mask file
@@ -254,7 +254,7 @@ def apply_frame_overrides(
 ) -> str:
     """Rebuild one frame's YOLO label text with the given box overrides.
 
-    Mask-anchored (plan D2): for each object that has a mask file
+    Mask-anchored: for each object that has a mask file
     ``masks/{frame:06d}_obj{id}.png`` on this frame, the object's current
     pixel box is read from the mask (object identity comes from the mask
     filename) and its ``class_id`` from ``objects.json``. An override

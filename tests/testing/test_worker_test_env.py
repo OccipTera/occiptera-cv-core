@@ -1,4 +1,4 @@
-"""The worker test environment and dataset builder (plan 22 phase 1d)."""
+"""The worker test environment and dataset builder."""
 
 import json
 

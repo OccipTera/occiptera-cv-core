@@ -1,4 +1,4 @@
-"""The review index (plan 06 §3.2): everything the Review view needs, in one small document.
+"""The review index: everything the Review view needs, in one small document.
 
 Workers write ``review/index.json`` next to the dataset after tracking and after a
 re-anchor. The API then answers review requests from this document and the small

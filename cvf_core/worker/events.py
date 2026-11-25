@@ -1,4 +1,4 @@
-"""Worker -> API event delivery (plan 04 §4.3).
+"""Worker -> API event delivery.
 
 A bounded, thread-safe buffer with one background thread that posts batches to
 the worker API (``events:batch``). Producers never block on the network: when

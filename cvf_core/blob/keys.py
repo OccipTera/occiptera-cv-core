@@ -3,7 +3,7 @@
 Keys are **container-relative**: the container name (``source-videos``,
 ``tracking-datasets``, or ``training-artifacts``) is never part of the key.
 
-The key scheme (plan §2.2, job-anchored):
+The key scheme (job-anchored):
 
     {job_id}/{guid}.mp4                        # a job's active video
     {job_id}/{guid}.mp4.jpg                     # the video's first-frame thumbnail

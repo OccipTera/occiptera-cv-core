@@ -19,7 +19,7 @@ def _append_job_log(
     level: str = "info",
     event: str = "worker_output",
 ) -> None:
-    """JSONL fallback writer (plan §3.6).
+    """JSONL fallback writer.
 
     The NATS event is the primary record; this file is kept so logs
     survive a NATS outage and remain inspectable on the shared volume.
@@ -94,7 +94,7 @@ def _write_job_log(
     seq: int = 0,
     **metadata,
 ) -> None:
-    """Dual-write one worker event (plan §3.6 dual-run window).
+    """Dual-write one worker event.
 
     1. NATS via the common logging client (primary; the Log Gateway and
        archiver consume it). ``nats_event`` is the stable catalogue name;

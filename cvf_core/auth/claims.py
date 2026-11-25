@@ -1,4 +1,4 @@
-"""Identity-claim validation (plan AUTH-USER-MANAGEMENT-PLAN.md §2.2).
+"""Identity-claim validation.
 
 Identity is carried by the frontend's OIDC id_token:
 
@@ -55,7 +55,7 @@ class AuthConfig:
     # Delegated scope an access token must carry (or the ``Worker`` role).
     required_scope: str = "access_as_user"
     # Transitional: the current client sends its id_token as the bearer.
-    # Turn off once the client requests API access tokens (plan 08 step 3).
+    # Turn off once the client requests API access tokens.
     accept_id_token: bool = False
     # An unknown ``kid`` triggers at most one JWKS refetch per this many seconds.
     jwks_min_refresh_seconds: int = 300

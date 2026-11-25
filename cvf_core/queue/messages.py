@@ -1,4 +1,4 @@
-"""Queue message contract (plan 03 §4.2).
+"""Queue message contract.
 
 Only a pointer goes on the queue. The full request document is written to blob
 storage *before* the enqueue (``request_ref``), which sidesteps the 64 KB

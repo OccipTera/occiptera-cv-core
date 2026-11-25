@@ -1,4 +1,4 @@
-"""Run state machine (plan 03 §4.3) — the single place transition rules live.
+"""Run state machine — the single place transition rules live.
 
 Pure functions: no I/O. Callers (routes, the worker API, the reconciler) load a
 run's state, call :func:`apply`, then persist the result with an ETag-guarded
@@ -114,6 +114,3 @@ def apply(
 
     raise InvalidTransition(state, event)
 
-
-def is_terminal(state: RunState) -> bool:
-    return state in TERMINAL

@@ -1,4 +1,4 @@
-"""Job queue port and adapters (plan 03 §4.5).
+"""Job queue port and adapters.
 
 ``JobQueue`` is the interface the API (enqueue, reconciler) and the worker
 runner (receive, extend, delete, poison) share. ``InMemoryJobQueue`` is the
