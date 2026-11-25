@@ -205,21 +205,19 @@ class TrackingJob:
     # column — NOT part of to_dict persistence (the column is written by
     # job_to_entity from this value).
     objects_count: int = 0
-    # Persisted workflow step state (see plan/JOB-STEP-STATE-PERSISTENCE-PLAN.md
-    # and plan/STEPPER-STATE-MANAGEMENT-PLAN.md).
+    # Persisted workflow step state.
     # Shape: {
     #   "maxReached": int,
     #   "completed": {step: {"at": iso}},
-    #   "status": {step: "completed" | "pending"},   # NEW — per-step authoritative status
+    #   "status": {step: "completed" | "pending"},   # per-step authoritative status
     #   "updatedAt": iso,
     # }.
-    # A *cache* of derived state — the authoritative signals remain status /
+    # A *cache* of derived state: the authoritative signals remain status /
     # reannotation / review / the training linkage. Written by the record_step
     # / invalidate_steps_from helpers below; the client reads it back on job
-    # open to restore the stepper's unlocked range. Legacy jobs (field absent)
-    # load as None — no data migration. The `status` map is optional (legacy
-    # jobs have no `status` key); it is derived from `completed` at read time
-    # when absent, so no data migration is needed.
+    # open to restore the stepper's unlocked range. Jobs saved before this
+    # field existed load as None. The `status` map is optional: it is derived
+    # from `completed` at read time when absent.
     steps: dict[str, Any] | None = None
     # Owning user (plan AUTH-FULL-PIPELINE-AND-USER-SCOPING-PLAN.md): the
     # internal user_id stamped at creation from the pipeline-resolved caller.

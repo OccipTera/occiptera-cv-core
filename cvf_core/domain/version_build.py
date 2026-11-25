@@ -71,7 +71,6 @@ def build_version(
 ) -> dict[str, Any]:
     """Write the version's files and return its manifest (also stored as ``manifest.json``)."""
     prefix = keys.dataset_prefix(job_id)
-    vprefix = keys.version_prefix(job_id, version_id)
     names = {b["name"][len(prefix):] for b in blob.list_blobs(dataset_container, prefix)}
 
     label_frames = sorted(int(m.group(1)) for n in names if (m := _LABEL.match(n)))

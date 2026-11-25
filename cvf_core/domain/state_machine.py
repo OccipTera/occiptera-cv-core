@@ -114,6 +114,3 @@ def apply(
 
     raise InvalidTransition(state, event)
 
-
-def is_terminal(state: RunState) -> bool:
-    return state in TERMINAL
