@@ -44,7 +44,9 @@ def check_worker_production(blob: BlobSettings) -> None:
 
 def load_worker_settings() -> WorkerSettings:
     """Build the worker settings from the built-in defaults and the environment."""
-    blob = load_blob_settings()
-    if env_bool("AUTH_REQUIRE_PRODUCTION", False):
+    # A worker on a user's machine has no storage address or credential: only the container names are read.
+    brokered = env_str("WORKER_MODE", "").strip().lower() == "assigned"
+    blob = load_blob_settings(brokered=True) if brokered else load_blob_settings()
+    if not brokered and env_bool("AUTH_REQUIRE_PRODUCTION", False):
         check_worker_production(blob)
     return WorkerSettings(blob=blob, upload_dir=env_str("UPLOAD_DIR", "/opt/uploads"))

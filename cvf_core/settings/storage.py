@@ -110,15 +110,21 @@ def load_storage_settings(defaults: Mapping[str, Any] | None = None) -> StorageS
     )
 
 
-def load_blob_settings(defaults: Mapping[str, Any] | None = None) -> BlobSettings:
+def load_blob_settings(defaults: Mapping[str, Any] | None = None, *, brokered: bool = False) -> BlobSettings:
+    """The blob settings. ``brokered`` is a worker on a user's machine: it holds no storage address or credential at all
+    (every read and write goes through links the API signs), so only the container names are taken from the settings."""
     cfg = core_defaults(defaults)["blob"]
-    blob_account_url = env_str("AZURE_BLOB_ACCOUNT_URL", str(cfg["accountUrl"]))
+    blob_account_url = "" if brokered else env_str("AZURE_BLOB_ACCOUNT_URL", str(cfg["accountUrl"]))
     blob_key_env = str(cfg["accountKeyEnv"])
-    explicit_blob_connection = os.environ.get(blob_key_env)
-    requested_blob_auth = env_str("AZURE_BLOB_AUTH_MODE", "").strip().lower()
+    explicit_blob_connection = None if brokered else os.environ.get(blob_key_env)
+    requested_blob_auth = "" if brokered else env_str("AZURE_BLOB_AUTH_MODE", "").strip().lower()
     if requested_blob_auth not in {"", "connection_string", "managed_identity"}:
         raise ValueError("AZURE_BLOB_AUTH_MODE must be 'connection_string' or 'managed_identity'")
-    if requested_blob_auth == "managed_identity" or (
+    if brokered:
+        blob_auth_mode = "brokered"
+        blob_connection_string = None
+        blob_account_key = None
+    elif requested_blob_auth == "managed_identity" or (
         not requested_blob_auth
         and blob_account_url.lower().startswith("https://")
         and not (explicit_blob_connection and explicit_blob_connection.strip())
