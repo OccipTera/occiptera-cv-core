@@ -9,22 +9,28 @@ Environment: ``WORKER_API_URL``, ``WORKER_SHARED_SECRET`` (local) or ``WORKER_AP
 ``api://<api app id>/.default``),
 ``AZURE_QUEUE_CONNECTION_STRING`` (or ``AZURE_QUEUE_ACCOUNT_URL``),
 ``WORKER_QUEUES`` (comma list; each service has its own default) and ``WORKER_MODE``
-(``loop`` keeps polling; ``single`` handles one message and exits).
+(``loop`` keeps polling; ``single`` handles one message and exits; ``assigned`` runs the one attempt a connector
+claimed on a user's machine and exits with a code, see :func:`run_assigned_worker`).
 """
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import signal
 import socket
+import sys
 import time
+from pathlib import Path
 from typing import Callable
 
 from cvf_core.queue.job_queue import AzureJobQueue
 from cvf_core.queue.messages import JobKind
 from cvf_core.settings.tunables import get_tunables
-from cvf_core.worker.envconfig import env_float, env_list, env_str, worker_mode
+from cvf_core.worker.artifacts import forbidden_environment
+from cvf_core.worker.artifacts.context import AssignedContext, TokenHolder, set_assigned_context
+from cvf_core.worker.envconfig import env_float, env_list, env_str, set_env, worker_mode
 from cvf_core.worker.runner import HttpWorkerApi, Runner, RunnerConfig
 
 logger = logging.getLogger("cvf_core.worker.main")
@@ -79,11 +85,75 @@ def build_runner(default_queues: str, handler_loader: HandlerLoader) -> Runner:
     return Runner(queue, api, handlers, queues, config)
 
 
+def read_run_token(stream=None) -> str:
+    """The run token, one JSON line ``{"runToken": "..."}`` on stdin, then stdin is done. Never logged, never in the environment."""
+    line = (stream or sys.stdin).readline()
+    try:
+        token = json.loads(line).get("runToken", "")
+    except (ValueError, AttributeError):
+        token = ""
+    if not isinstance(token, str) or not token:
+        raise SystemExit("WORKER_MODE=assigned needs the run token as a JSON line on stdin")
+    return token
+
+
+def prepare_assigned_environment() -> None:
+    """Point the paths the handlers already read at the folders the connector gave this run.
+
+    Generic for every workload: the run folder becomes ``UPLOAD_DIR`` (scratch and staging), and the connector's input cache
+    holds the cached video, kept between runs (``WORKER_VIDEO_CACHE_PERSIST``). Must run before the handlers are imported,
+    because they read these paths when they load.
+    """
+    run_dir = env_str("FOUNDRY_RUN_DIR")
+    if not run_dir:
+        raise SystemExit("WORKER_MODE=assigned needs FOUNDRY_RUN_DIR")
+    set_env("UPLOAD_DIR", run_dir)
+    cache_dir = env_str("FOUNDRY_CACHE_DIR")
+    if cache_dir:
+        set_env("SAM2_VIDEO_CACHE_DIR", str(Path(cache_dir) / "videos"))
+        set_env("WORKER_VIDEO_CACHE_PERSIST", "1")
+
+
+def run_assigned_worker(handler_loader: HandlerLoader) -> int:
+    """Run the one attempt this process was started for and return its exit code (0 completed, 1 failed, 2 cancelled, 3 lease lost).
+
+    Refuses to start when any storage or queue credential is present in the environment: a worker on a user's machine reaches
+    storage only through the links the API signs for this run, so a key here means it leaked.
+    """
+    leaked = forbidden_environment()
+    if leaked:
+        raise SystemExit(
+            "WORKER_MODE=assigned refuses to start: credential settings are present in the environment "
+            f"({', '.join(leaked)}). A worker on a user's machine must not hold storage or queue credentials."
+        )
+    job_id, attempt_id = env_str("FOUNDRY_JOB_ID"), env_str("FOUNDRY_ATTEMPT_ID")
+    kind, worker_id, api_url = env_str("FOUNDRY_KIND"), env_str("FOUNDRY_WORKER_ID"), env_str("WORKER_API_URL")
+    if not (job_id and attempt_id and kind and worker_id and api_url):
+        raise SystemExit(
+            "WORKER_MODE=assigned needs FOUNDRY_JOB_ID, FOUNDRY_ATTEMPT_ID, FOUNDRY_KIND, FOUNDRY_WORKER_ID and WORKER_API_URL"
+        )
+    holder = TokenHolder(read_run_token())
+    prepare_assigned_environment()
+    set_assigned_context(AssignedContext(api_url.rstrip("/"), job_id, attempt_id, holder))
+
+    tunables = get_tunables()
+    config = RunnerConfig(
+        lease_seconds=tunables.dispatch_lease_seconds, heartbeat_seconds=tunables.dispatch_heartbeat_seconds,
+        max_dequeue=tunables.dispatch_max_dequeue, worker_id=worker_id,
+    )
+    runner = Runner(None, HttpWorkerApi(api_url, token_holder=holder), handler_loader(), [], config)
+    signal.signal(signal.SIGTERM, lambda *_: runner.stop())
+    logger.info("Worker %s running %s %s/%s", worker_id, kind, job_id, attempt_id)
+    return runner.run_assigned(job_id, attempt_id, JobKind(kind))
+
+
 def run_worker(default_queues: str, handler_loader: HandlerLoader) -> None:
     """Run a worker service until it is told to stop (or, in ``single`` mode, until it has handled one message)."""
     logging.basicConfig(
         level=env_str("LOG_LEVEL", "INFO").upper(), format="%(asctime)s %(levelname)s %(name)s: %(message)s"
     )
+    if worker_mode() == "assigned":
+        raise SystemExit(run_assigned_worker(handler_loader))
     runner = build_runner(default_queues, handler_loader)
     signal.signal(signal.SIGTERM, lambda *_: runner.stop())
     signal.signal(signal.SIGINT, lambda *_: runner.stop())
