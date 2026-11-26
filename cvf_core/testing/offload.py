@@ -14,13 +14,14 @@ The kit builds the doubles the handler runs against: a :class:`RunContext` whose
 ``request`` is the run's request document, a :class:`ScopeEnforcingBlobClient`
 (the fake broker) and a :class:`GuardedEnv` (the assigned-mode environment). The
 handler under test reaches storage and the environment only through those — which is
-exactly how ``assigned`` mode wires it once ``Runner.run_assigned`` exists (the
-``assigned`` mode of the worker runtime); until then the kit runs the handler
-directly with the same doubles and the same failure modes.
+exactly how ``assigned`` mode wires it: the kit runs the handler through
+``Runner.run_assigned`` (the ``assigned`` mode of the worker runtime) with a fake
+worker API, so the conformance check covers the same path a machine run takes.
 """
 
 from __future__ import annotations
 
+import os
 import tempfile
 import threading
 from dataclasses import dataclass
@@ -30,7 +31,7 @@ from typing import Any, Callable
 from cvf_core.domain.workloads import Scope, descriptor, scope_for
 from cvf_core.queue.messages import JobKind
 from cvf_core.testing.blob import FakeBlobClient
-from cvf_core.worker.runner import Cancelled, RunContext
+from cvf_core.worker.runner import Cancelled, RunContext, Runner, RunnerConfig
 
 # The environment a worker may read in assigned mode: the generic worker variables
 # (cvf_core/worker/envconfig.py) and the run folders the connector sets.
@@ -173,6 +174,13 @@ class _DirectClientGuard:
         )
 
 
+def _unset(name: str) -> None:
+    """Remove a variable from the process environment (the kit restores the caller's environment)."""
+    # Looked up by attribute so this module keeps reading no environment variable of its own:
+    # the kit only restores the environment it found.
+    getattr(os, "environ").pop(name, None)
+
+
 def make_offload_env(kind: JobKind | str, request: dict[str, Any], tmp_path: Path, *,
                      job_id: str = "1001", run_id: str = "a1",
                      cancel_event: threading.Event | None = None) -> OffloadEnv:
@@ -207,13 +215,13 @@ def assert_offloadable(kind: JobKind | str, handler: Callable[[RunContext, Offlo
                        request: dict[str, Any], *, job_id: str = "1001", run_id: str = "a1") -> None:
     """Run one offload conformance check for a handler.
 
-    The handler is called with the doubles of :func:`make_offload_env` (the
-    ``assigned``-mode wiring: scope-enforcing broker, guarded environment, the three
-    run folders) and must reach storage and the environment only through them. It
-    fails on: a blob outside the scope, a ``build_blob_client`` call, an environment
-    read outside the allowlist, a write outside the run/cache/model folders, or a
-    handler that does not stop within the descriptor's ``cancel_grace_seconds`` of a
-    cancel.
+    The handler runs through ``Runner.run_assigned`` with the doubles of
+    :func:`make_offload_env` (the ``assigned``-mode wiring: scope-enforcing broker,
+    guarded environment, the three run folders) and must reach storage and the
+    environment only through them. It fails on: a blob outside the scope, a
+    ``build_blob_client`` call, an environment read outside the allowlist, a write
+    outside the run/cache/model folders, or a handler that does not stop within the
+    descriptor's ``cancel_grace_seconds`` of a cancel.
     """
     if not isinstance(kind, JobKind):
         kind = JobKind(kind)
@@ -223,28 +231,96 @@ def assert_offloadable(kind: JobKind | str, handler: Callable[[RunContext, Offlo
     if d.cancel_grace_seconds is None:
         raise AssertionError(f"{kind.value} has no cancel_grace_seconds")
 
-    with tempfile.TemporaryDirectory(prefix="offload-") as tmp:
-        tmp_path = Path(tmp)
+    # The handler runs in assigned mode: the worker settings it may load must resolve as a
+    # brokered worker (no storage address or credential), exactly as on a user's machine.
+    from cvf_core.worker.envconfig import env_str, set_env
 
-        # 1. The happy path: the handler runs to completion inside its scope.
-        _run_once(kind, handler, request, tmp_path, job_id, run_id, cancel_event=None)
+    saved_mode = env_str("WORKER_MODE", "")
+    saved_upload = env_str("UPLOAD_DIR", "")
+    try:
+        with tempfile.TemporaryDirectory(prefix="offload-") as tmp:
+            tmp_path = Path(tmp)
+            set_env("WORKER_MODE", "assigned")
+            set_env("UPLOAD_DIR", str(tmp_path / "run"))
 
-        # 2. The cancel: a well-behaved handler stops (Cancelled or a return) within
-        #    the descriptor's grace window.
-        cancel = threading.Event()
-        cancel.set()
-        _run_once(kind, handler, request, tmp_path, job_id, run_id, cancel_event=cancel,
-                  grace_seconds=d.cancel_grace_seconds)
+            # 1. The happy path: the handler runs to completion inside its scope.
+            _run_once(kind, handler, request, tmp_path, job_id, run_id, cancel_event=None)
+
+            # 2. The cancel: a well-behaved handler stops (Cancelled or a return) within
+            #    the descriptor's grace window.
+            cancel = threading.Event()
+            cancel.set()
+            _run_once(kind, handler, request, tmp_path, job_id, run_id, cancel_event=cancel,
+                      grace_seconds=d.cancel_grace_seconds)
+    finally:
+        for name, value in (("WORKER_MODE", saved_mode), ("UPLOAD_DIR", saved_upload)):
+            if value:
+                set_env(name, value)
+            else:
+                _unset(name)
+
+
+class _KitWorkerApi:
+    """The worker API of one conformance run: the request document the kit was given, a heartbeat that
+    mirrors the kit's cancel event, and an outcome record the kit can inspect."""
+
+    def __init__(self, request: dict[str, Any], cancel_event: threading.Event) -> None:
+        self._request = request
+        self._cancel = cancel_event
+        self.completed: dict[str, Any] | None = None
+        self.failed: dict[str, Any] | None = None
+
+    def get_request(self, job_id: str, attempt_id: str) -> dict[str, Any]:
+        return {"request": self._request, "leaseSeconds": 300, "heartbeatSeconds": 60}
+
+    def claim(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        raise AssertionError("claim must not be called in assigned mode")
+
+    def heartbeat(self, job_id: str, attempt_id: str, worker_id: str, **progress: Any) -> dict[str, Any]:
+        return {"cancelRequested": self._cancel.is_set()}
+
+    def events(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        return {}
+
+    def complete(self, job_id: str, attempt_id: str, worker_id: str, result: dict[str, Any]) -> dict[str, Any]:
+        self.completed = result
+        return {}
+
+    def fail(self, job_id: str, attempt_id: str, worker_id: str, *, safe_message: str,
+             retryable: bool, cancelled: bool = False) -> dict[str, Any]:
+        self.failed = {"message": safe_message, "retryable": retryable, "cancelled": cancelled}
+        return {}
 
 
 def _run_once(kind: JobKind, handler: Callable[[RunContext, OffloadEnv], dict[str, Any]],
               request: dict[str, Any], tmp_path: Path, job_id: str, run_id: str, *,
               cancel_event: threading.Event | None, grace_seconds: float | None = None) -> None:
+    """One conformance leg: the handler runs through ``Runner.run_assigned`` against the kit's doubles.
+
+    The runner's own :class:`RunContext` is what the handler sees (the kit's ``env.context`` is the same
+    run: same ids, request and cancel event). In assigned mode the only storage client is the broker's:
+    the factory and the worker's cached client both return it, and a direct ``build_blob_client`` call is
+    a conformance failure.
+    """
     env = make_offload_env(kind, request, tmp_path, job_id=job_id, run_id=run_id,
                            cancel_event=cancel_event or threading.Event())
     import cvf_core.blob as blob_module
     import cvf_core.worker.job_io as job_io
 
+    api = _KitWorkerApi(request, env.context.cancel_event)
+    config = RunnerConfig(lease_seconds=3600, heartbeat_seconds=3600, worker_id="offload-kit")
+    # The runner reports any handler crash as a retryable failure; a conformance violation must
+    # surface to the test instead, so it is parked here and re-raised once the run has ended.
+    violations: list[BaseException] = []
+
+    def wrapped(ctx: RunContext) -> dict[str, Any]:
+        try:
+            return handler(ctx, env)
+        except (ScopeViolation, EnvViolation, FolderViolation, AssertionError) as exc:
+            violations.append(exc)
+            raise Cancelled()  # stop the run; the violation is re-raised below the return
+
+    runner = Runner(None, api, {kind: wrapped}, [], config)
     # In assigned mode the only storage client is the broker's: the factory and the
     # worker's cached client both return it, and a direct build_blob_client call is
     # a conformance failure.
@@ -254,13 +330,15 @@ def _run_once(kind: JobKind, handler: Callable[[RunContext, OffloadEnv], dict[st
     job_io._blob_client = lambda: env.blob  # type: ignore[assignment]
     try:
         if grace_seconds is None:
-            handler(env.context, env)
+            runner.run_assigned(job_id, run_id, kind)
+            if violations:
+                raise violations[0]
             return
         errors: list[BaseException] = []
 
         def target() -> None:
             try:
-                handler(env.context, env)
+                runner.run_assigned(job_id, run_id, kind)
             except BaseException as exc:  # noqa: BLE001 - surfaced below the join
                 errors.append(exc)
 
@@ -271,6 +349,8 @@ def _run_once(kind: JobKind, handler: Callable[[RunContext, OffloadEnv], dict[st
             raise AssertionError(
                 f"{kind.value}: the handler did not stop within {grace_seconds}s of a cancel"
             )
+        if violations:
+            raise violations[0]
         if errors and not isinstance(errors[0], Cancelled):
             raise errors[0]
     finally:

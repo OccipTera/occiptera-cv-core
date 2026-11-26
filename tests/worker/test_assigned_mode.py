@@ -226,3 +226,25 @@ def test_no_worker_module_builds_a_storage_client_except_the_factory():
         if re.search(r"\bbuild_blob_client\(", line) and not line.lstrip().startswith("#")
     ]
     assert offenders == []
+
+
+def test_assigned_mode_loads_the_worker_settings_without_any_storage_configuration(monkeypatch):
+    from cvf_core.settings import load_worker_settings
+
+    for name in ("AZURE_BLOB_CONNECTION_STRING", "AZURE_BLOB_ACCOUNT_URL", "AZURE_BLOB_AUTH_MODE", "AZURE_STORAGE_CONNECTION_STRING"):
+        monkeypatch.delenv(name, raising=False)
+    with pytest.raises(ValueError):  # the cloud and local modes still insist on a storage connection
+        load_worker_settings()
+    monkeypatch.setenv("WORKER_MODE", "assigned")
+    blob = load_worker_settings().blob
+    assert blob.auth_mode == "brokered" and blob.connection_string is None and blob.account_key is None
+    assert blob.account_url == "" and blob.video_container  # no address, but the container names the handlers use
+
+
+def test_assigned_mode_ignores_a_storage_connection_that_is_present(monkeypatch):
+    from cvf_core.settings import load_worker_settings
+
+    monkeypatch.setenv("AZURE_BLOB_CONNECTION_STRING", "UseDevelopmentStorage=true")
+    monkeypatch.setenv("WORKER_MODE", "assigned")
+    blob = load_worker_settings().blob
+    assert blob.connection_string is None and blob.auth_mode == "brokered"

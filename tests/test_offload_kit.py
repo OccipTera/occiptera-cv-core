@@ -1,8 +1,6 @@
-"""The offload conformance kit tested against itself: one good toy handler and four
-bad ones, each proving one failure mode of ``assert_offloadable``.
-
-Skipped until ``Runner.run_assigned`` exists (the ``assigned`` mode of the worker
-runtime): the kit runs the handler through that path, and its tests need it.
+"""The offload conformance kit tested against itself: one good toy handler and five
+bad ones, each proving one failure mode of ``assert_offloadable``. The kit runs the
+handler through ``Runner.run_assigned`` (the ``assigned`` mode of the worker runtime).
 """
 
 import tempfile
@@ -19,12 +17,9 @@ from cvf_core.testing.offload import (
     assert_offloadable,
 )
 
-SKIP = pytest.mark.skip(reason="needs Runner.run_assigned (the assigned mode of the worker runtime), not implemented yet")
-
 TRACKING_REQUEST = {"video_key": "1001/abc.mp4"}
 
 
-@SKIP
 def test_a_good_handler_passes_the_conformance():
     def good(ctx, env):
         ctx.check_cancel()
@@ -35,7 +30,6 @@ def test_a_good_handler_passes_the_conformance():
     assert_offloadable(JobKind.TRACKING_RUN, good, TRACKING_REQUEST)
 
 
-@SKIP
 def test_a_handler_reading_a_blob_outside_the_scope_fails():
     def bad(ctx, env):
         env.blob.download_bytes("datasets", "9999/objects.json")  # another user's job
@@ -45,7 +39,6 @@ def test_a_handler_reading_a_blob_outside_the_scope_fails():
         assert_offloadable(JobKind.TRACKING_RUN, bad, TRACKING_REQUEST)
 
 
-@SKIP
 def test_a_handler_building_a_storage_client_outside_the_factory_fails():
     def bad(ctx, env):
         from cvf_core.blob import build_blob_client
@@ -58,7 +51,6 @@ def test_a_handler_building_a_storage_client_outside_the_factory_fails():
         assert_offloadable(JobKind.TRACKING_RUN, bad, TRACKING_REQUEST)
 
 
-@SKIP
 def test_a_handler_reading_an_environment_variable_outside_the_allowlist_fails():
     def bad(ctx, env):
         env.env["AZURE_STORAGE_CONNECTION_STRING"]  # storage credentials never reach a machine
@@ -68,7 +60,6 @@ def test_a_handler_reading_an_environment_variable_outside_the_allowlist_fails()
         assert_offloadable(JobKind.TRACKING_RUN, bad, TRACKING_REQUEST)
 
 
-@SKIP
 def test_a_handler_writing_outside_its_folders_fails():
     def bad(ctx, env):
         env.folders.check_write(env.run_dir.parent / "elsewhere.txt")
@@ -78,7 +69,6 @@ def test_a_handler_writing_outside_its_folders_fails():
         assert_offloadable(JobKind.TRACKING_RUN, bad, TRACKING_REQUEST)
 
 
-@SKIP
 def test_a_handler_that_ignores_the_cancel_fails():
     # The grace check is the kit's cancel leg: a pre-cancelled context must stop the
     # handler within the descriptor's cancel_grace_seconds. (assert_offloadable's
