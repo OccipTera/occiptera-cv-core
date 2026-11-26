@@ -329,9 +329,14 @@ class Scope:
         """Whether the run may touch ``container/name`` in ``mode`` (``"read"`` or ``"write"``)."""
         if mode not in ("read", "write"):
             raise ValueError(f"mode must be 'read' or 'write', got {mode!r}")
+        # A name that is not already in normal form is refused, not repaired: "/key" and "key" are two different
+        # blobs in storage, and the broker signs the name it was asked about, so approving the repaired spelling
+        # would approve a blob the rules never named.
         try:
             normalized = _normalize(name)
         except ValueError:
+            return False
+        if normalized != name:
             return False
         for rule in self._read if mode == "read" else self._write:
             if rule.container != container:

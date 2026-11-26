@@ -98,10 +98,10 @@ def test_hostile_values_are_refused_or_make_the_rule_not_apply():
     # Path traversal never matches.
     assert not scope.allows("datasets", "../1001/objects.json", "read")
     assert not scope.allows("datasets", "1001/../../etc/passwd", "write")
-    # A leading slash and a backslash are normalized away before the check
-    # (the broker does the same), so they name the very same blob.
-    assert scope.allows("datasets", "/1001/objects.json", "read")
-    assert scope.allows("datasets", "1001\\objects.json", "read")
+    # A name that is not in normal form is refused, not repaired: "/1001/x" is a different blob from "1001/x".
+    assert scope.allows("datasets", "1001/objects.json", "read")
+    assert not scope.allows("datasets", "/1001/objects.json", "read")
+    assert not scope.allows("datasets", "1001\\objects.json", "read")
     # A traversal hidden behind a backslash is still refused.
     assert not scope.allows("datasets", "1001\\..\\objects.json", "read")
     # A hostile video key in the request makes the video rule not apply,
