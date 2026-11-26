@@ -5,7 +5,7 @@ from functools import lru_cache
 from pathlib import Path, PurePosixPath
 
 from cvf_core.logging.worker_log import get_worker_publisher
-from cvf_core.worker.envconfig import env_str
+from cvf_core.worker.envconfig import env_flag, env_str
 
 WORKER_LOG_SERVICE = "tracking-worker"
 
@@ -121,6 +121,21 @@ VIDEO_CACHE_DIR = Path(
 )
 
 
+def _video_cache_persist() -> bool:
+    """True when a run must keep its cached video for the next run.
+
+    The connector sets ``WORKER_VIDEO_CACHE_PERSIST=1`` for runs on a user's
+    machine, where re-downloading a multi-GB video for a seconds-long
+    re-anchor costs minutes; a cloud worker never sees the job again and
+    deletes the cache as before.
+    """
+    return env_flag("WORKER_VIDEO_CACHE_PERSIST", False)
+
+
+def _etag_sidecar_path(cache_path: Path) -> Path:
+    return cache_path.with_name(cache_path.name + ".etag")
+
+
 @lru_cache(maxsize=1)
 def _blob_client():
     from cvf_core.blob import build_blob_client
@@ -194,21 +209,45 @@ def _resolve_video_local(request: dict, job_id: str, log_file: Path, tenant_id: 
         raise ValueError(f"Video key does not belong to job {job_id}")
     blob = _blob_client()
 
-    # Idempotent: reuse a present, size-verified cached copy.
+    # Idempotent: reuse a present, size-verified cached copy. With a
+    # persistent cache the check is tightened to size AND the blob's ETag
+    # (kept in a sidecar file written after the download), so a replaced
+    # video is downloaded again.
+    persist = _video_cache_persist()
     if cache_path.is_file():
         blob_size = blob.get_size(container, str(video_key))
         if blob_size is not None and cache_path.stat().st_size == blob_size:
-            _write_job_log(
-                log_file,
-                job_id,
-                f"Reusing cached video {key_path.name}",
-                event="video_cache_hit",
-                nats_event="tracking.video_downloaded",
-                tenant_id=tenant_id,
-                cache_hit=True,
-            )
-            return str(cache_path)
+            if persist:
+                sidecar = _etag_sidecar_path(cache_path)
+                props = blob.get_properties(container, str(video_key))
+                cached_etag = sidecar.read_text(encoding="utf-8").strip() if sidecar.is_file() else None
+                if props is not None and props["etag"] != cached_etag:
+                    cache_path.unlink(missing_ok=True)
+                    sidecar.unlink(missing_ok=True)
+                else:
+                    _write_job_log(
+                        log_file,
+                        job_id,
+                        f"Reusing cached video {key_path.name}",
+                        event="video_cache_hit",
+                        nats_event="tracking.video_downloaded",
+                        tenant_id=tenant_id,
+                        cache_hit=True,
+                    )
+                    return str(cache_path)
+            else:
+                _write_job_log(
+                    log_file,
+                    job_id,
+                    f"Reusing cached video {key_path.name}",
+                    event="video_cache_hit",
+                    nats_event="tracking.video_downloaded",
+                    tenant_id=tenant_id,
+                    cache_hit=True,
+                )
+                return str(cache_path)
         cache_path.unlink(missing_ok=True)
+        _etag_sidecar_path(cache_path).unlink(missing_ok=True)
 
     _write_job_log(
         log_file,
@@ -219,6 +258,10 @@ def _resolve_video_local(request: dict, job_id: str, log_file: Path, tenant_id: 
         tenant_id=tenant_id,
     )
     blob.download(container, str(video_key), cache_path, etag=request.get("video_etag") or None)
+    if persist:
+        props = blob.get_properties(container, str(video_key))
+        if props is not None:
+            _etag_sidecar_path(cache_path).write_text(props["etag"], encoding="utf-8")
     _write_job_log(
         log_file,
         job_id,
@@ -233,10 +276,13 @@ def _resolve_video_local(request: dict, job_id: str, log_file: Path, tenant_id: 
 
 
 def _remove_cached_video(request: dict, job_id: str) -> None:
+    if _video_cache_persist():
+        return  # the connector bounds the persistent cache; keep it for the next run
     key_path = PurePosixPath(str(request.get("video_key", "")))
     if key_path.parts and key_path.parts[0] == job_id and len(key_path.parts) == 2:
         cache_path = VIDEO_CACHE_DIR / job_id / key_path.name
         cache_path.unlink(missing_ok=True)
+        _etag_sidecar_path(cache_path).unlink(missing_ok=True)
         try:
             cache_path.parent.rmdir()
         except OSError:

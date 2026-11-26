@@ -14,6 +14,7 @@ None from ``exists``/``get_size``; a down store is simulated by setting
 from __future__ import annotations
 
 import shutil
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, BinaryIO
@@ -22,11 +23,14 @@ from cvf_core.blob.client import BlobStorageError
 
 
 class FakeBlobClient:
-    def __init__(self, root: Path | str) -> None:
+    def __init__(self, root: Path | str, *, latency_seconds: float = 0.0) -> None:
         self._root = Path(root)
         self._root.mkdir(parents=True, exist_ok=True)
         self.healthy = True
         self.containers: set[str] = set()
+        # Simulated per-call network latency for the transfer operations
+        # (upload / download / delete); 0 keeps the fake instant.
+        self.latency_seconds = float(latency_seconds)
 
     def _blob_path(self, container: str, key: str) -> Path:
         return self._root / container / key
@@ -34,6 +38,10 @@ class FakeBlobClient:
     def _check(self, context: str) -> None:
         if not self.healthy:
             raise BlobStorageError(f"{context}: store is down (fake)")
+
+    def _sleep(self) -> None:
+        if self.latency_seconds:
+            time.sleep(self.latency_seconds)
 
     # -- container handling -------------------------------------------------
 
@@ -61,6 +69,7 @@ class FakeBlobClient:
         size_hint: int | None = None,
     ) -> int:
         self._check(f"upload {container}/{key}")
+        self._sleep()
         dest = self._blob_path(container, key)
         dest.parent.mkdir(parents=True, exist_ok=True)
         blocks = dest.parent / f"{key}.blocks"
@@ -90,6 +99,7 @@ class FakeBlobClient:
 
     def download(self, container: str, key: str, dest: Path, *, etag: str | None = None) -> int:
         self._check(f"download {container}/{key}")
+        self._sleep()
         src = self._blob_path(container, key)
         if not src.is_file():
             raise FileNotFoundError(f"blob not found: {container}/{key}")
@@ -223,6 +233,7 @@ class FakeBlobClient:
 
     def delete(self, container: str, key: str) -> bool:
         self._check(f"delete {container}/{key}")
+        self._sleep()
         src = self._blob_path(container, key)
         blocks = src.parent / f"{key}.blocks"
         if blocks.is_dir():
