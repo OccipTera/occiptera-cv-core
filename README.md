@@ -3,7 +3,7 @@
 The code the CV Foundry API and its workers share. Install it from a release tag:
 
 ```
-pip install "occiptera-cv-core @ git+https://github.com/OccipTera/occiptera-cv-core.git@v0.3.0"
+pip install "occiptera-cv-core @ git+https://github.com/OccipTera/occiptera-cv-core.git@v0.4.0"
 ```
 
 | Package | What it holds |
