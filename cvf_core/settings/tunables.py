@@ -95,6 +95,9 @@ TUNABLES: tuple[Tunable, ...] = (
     Tunable("publish_copy_workers", "PUBLISH_COPY_WORKERS", "int", 16,
             "Storage requests a dataset-version build runs side by side (one per frame: read, write and copy its masks). "
             "The build waits on storage, not the CPU, so more is faster until the storage account throttles.", 1, 64, "api"),
+    Tunable("staging_transfer_concurrency", "STAGING_TRANSFER_CONCURRENCY", "int", 16,
+            "Blob transfers the staging area (stage_prefix, publish_directory) runs side by side. "
+            "The transfers wait on storage, not the CPU, so more is faster until the storage account throttles.", 1, 64, "api,worker"),
     Tunable("dispatch_reconcile_interval_seconds", "DISPATCH_RECONCILE_INTERVAL_SECONDS", "int", 60,
             "How often the reconciler repairs expired leases and lost messages. 0 disables it.", 0, 3600, "api"),
     Tunable("job_requests_container", "JOB_REQUESTS_CONTAINER", "str", "job-requests",
