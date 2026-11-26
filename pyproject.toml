@@ -31,7 +31,7 @@ include = ["cvf_core*"]
 
 [tool.setuptools.package-data]
 "cvf_core.settings" = ["defaults.json"]
-"cvf_core.domain" = ["catalog.yaml"]
+"cvf_core.domain" = ["catalog.yaml", "workloads.yaml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

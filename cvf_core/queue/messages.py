@@ -26,6 +26,8 @@ class JobKind(str, Enum):
     QUALITY_RUN = "quality.run"
     DATASET_PREPARE = "dataset.prepare"
     DATASET_EXPORT = "dataset.export"
+    # Machine-only canary: started by Run checks and the end-to-end tests, never queued.
+    COMPUTE_SELFTEST = "compute.selftest"
 
 
 # Logical queue per kind. Real queue names get a configurable prefix.

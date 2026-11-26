@@ -42,6 +42,8 @@ class Event(str, Enum):
     REQUEUE = "requeue"          # retry: put the run back on the queue
     CANCEL = "cancel"            # user asked to cancel
     CANCEL_ACK = "cancel_ack"    # worker confirmed it stopped
+    RELEASE = "release"          # a machine took a run but could not start it: back in line
+    RETARGET = "retarget"        # change where a run that nobody has started will run
 
 
 TERMINAL = frozenset({RunState.COMPLETED, RunState.FAILED, RunState.CANCELLED})
@@ -100,6 +102,12 @@ def apply(
             return S.CANCELLED
     elif event is E.REQUEUE:
         if state is S.RETRYING:
+            return S.QUEUED
+    elif event is E.RELEASE:
+        if state is S.STARTING:
+            return S.QUEUED
+    elif event is E.RETARGET:
+        if state is S.QUEUED:
             return S.QUEUED
     elif event is E.CANCEL:
         if state in (S.QUEUED, S.RETRYING):
