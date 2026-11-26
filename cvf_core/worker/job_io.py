@@ -138,10 +138,9 @@ def _etag_sidecar_path(cache_path: Path) -> Path:
 
 @lru_cache(maxsize=1)
 def _blob_client():
-    from cvf_core.blob import build_blob_client
-    from cvf_core.settings import load_worker_settings
+    from cvf_core.worker.artifacts import worker_blob_client
 
-    return build_blob_client(load_worker_settings())
+    return worker_blob_client()
 
 
 # What the user decided about frames belongs to the frames, not to one tracking run: a full replace of the dataset keeps it.

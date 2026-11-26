@@ -30,6 +30,11 @@ def child_env(**extra: str) -> dict[str, str]:
     return {**os.environ, **extra}
 
 
+def set_env(name: str, value: str) -> None:
+    """Set a variable for this process and the code that reads it later (assigned mode maps its folders this way)."""
+    os.environ[name] = value
+
+
 def env_str(name: str, default: str = "") -> str:
     """A string setting; unset or blank gives ``default``."""
     raw = os.environ.get(name)
@@ -69,8 +74,8 @@ def env_list(name: str, default: str) -> list[str]:
 
 
 def worker_mode() -> str:
-    """``loop`` (keep polling) or ``single`` (handle one message and exit)."""
+    """``loop`` (keep polling), ``single`` (handle one message and exit) or ``assigned`` (run the one attempt a connector gave us)."""
     mode = env_str("WORKER_MODE", "loop").lower()
-    if mode not in {"loop", "single"}:
-        raise ValueError(f"Environment variable WORKER_MODE must be 'loop' or 'single', got {mode!r}")
+    if mode not in {"loop", "single", "assigned"}:
+        raise ValueError(f"Environment variable WORKER_MODE must be 'loop', 'single' or 'assigned', got {mode!r}")
     return mode
