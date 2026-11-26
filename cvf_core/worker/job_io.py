@@ -257,11 +257,12 @@ def _resolve_video_local(request: dict, job_id: str, log_file: Path, tenant_id: 
         nats_event="worker.output",
         tenant_id=tenant_id,
     )
+    # Read the ETag before the download: if the blob is replaced meanwhile, the sidecar names the older version,
+    # the next run sees a mismatch and downloads again (the safe direction).
+    pinned = blob.get_properties(container, str(video_key)) if persist else None
     blob.download(container, str(video_key), cache_path, etag=request.get("video_etag") or None)
-    if persist:
-        props = blob.get_properties(container, str(video_key))
-        if props is not None:
-            _etag_sidecar_path(cache_path).write_text(props["etag"], encoding="utf-8")
+    if pinned is not None:
+        _etag_sidecar_path(cache_path).write_text(pinned["etag"], encoding="utf-8")
     _write_job_log(
         log_file,
         job_id,

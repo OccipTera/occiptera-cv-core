@@ -235,7 +235,7 @@ def test_stage_prefix_announces_names_in_batches_of_500(tmp_path, monkeypatch):
     assert len(set(announced)) == 1200
 
 
-def test_publish_directory_announces_deletes_then_writes_in_batches_of_500(tmp_path, monkeypatch):
+def test_publish_directory_announces_only_its_uploads_in_batches_of_500(tmp_path, monkeypatch):
     monkeypatch.setenv("STAGING_TRANSFER_CONCURRENCY", "16")
     reset_tunables_cache()
     monkeypatch.setenv("UPLOAD_DIR", str(tmp_path / "uploads"))
@@ -254,13 +254,9 @@ def test_publish_directory_announces_deletes_then_writes_in_batches_of_500(tmp_p
     staging = StagingArea(client, settings)
     staging.publish_directory(settings.blob.dataset_container, PREFIX, source)
     modes = [mode for _, _, mode in client.prepare_calls]
-    # Deletes are announced (read) before the writes (write).
-    assert modes == ["read", "read", "write", "write"]
-    by_mode: dict[str, list[int]] = {"read": [], "write": []}
-    for _, names, mode in client.prepare_calls:
-        by_mode[mode].append(len(names))
-    assert by_mode["read"] == [500, 100]  # 600 stale blobs
-    assert by_mode["write"] == [500, 200]  # 700 uploads
+    # Only the uploads are announced (write); deletes go through the broker's delete call, not through links.
+    assert modes == ["write", "write"]
+    assert [len(names) for _, names, _ in client.prepare_calls] == [500, 200]  # 700 uploads
 
 
 def test_client_without_prepare_is_not_announced_to(tmp_path, monkeypatch):

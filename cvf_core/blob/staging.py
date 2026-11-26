@@ -314,7 +314,7 @@ class StagingArea:
             upload_names.append(name)
 
         # Deletes of stale blobs finish before any upload starts (as before).
-        self._announce(container, to_delete, "read")
+        # Deletes are not announced: a brokered client deletes through the broker's own call, not through signed links.
         self._run_transfers([lambda name=name: int(self._client.delete(container, name)) for name in to_delete])
         self._announce(container, upload_names, "write")
         return self._run_transfers(uploads)
