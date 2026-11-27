@@ -94,3 +94,14 @@ def test_a_handler_that_ignores_the_cancel_fails():
             )
     finally:
         stop.set()
+
+
+def test_a_handler_that_calls_the_factory_directly_is_checked_against_the_kits_broker():
+    from cvf_core.worker.artifacts import worker_blob_client
+
+    def handler(ctx, env):
+        # The generic path a new handler is expected to use: the factory, not job_io's cached client.
+        worker_blob_client().upload_bytes(b"ok", "datasets", f"{ctx.job_id}/out.txt")
+        return {}
+
+    assert_offloadable("tracking.run", handler, TRACKING_REQUEST)

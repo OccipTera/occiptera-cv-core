@@ -328,6 +328,10 @@ def _run_once(kind: JobKind, handler: Callable[[RunContext, OffloadEnv], dict[st
     original_cached = getattr(job_io, "_blob_client", None)
     blob_module.build_blob_client = _DirectClientGuard()
     job_io._blob_client = lambda: env.blob  # type: ignore[assignment]
+    from cvf_core.worker.artifacts import override_blob_client
+
+    kit_client = override_blob_client(env.blob)
+    kit_client.__enter__()
     try:
         if grace_seconds is None:
             runner.run_assigned(job_id, run_id, kind)
@@ -354,6 +358,7 @@ def _run_once(kind: JobKind, handler: Callable[[RunContext, OffloadEnv], dict[st
         if errors and not isinstance(errors[0], Cancelled):
             raise errors[0]
     finally:
+        kit_client.__exit__(None, None, None)
         blob_module.build_blob_client = original_build
         if original_cached is None:
             delattr(job_io, "_blob_client")
