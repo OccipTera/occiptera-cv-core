@@ -123,3 +123,11 @@ def test_a_handler_using_the_settings_container_names_is_checked_against_the_log
 
     with pytest.raises(Exception, match="outside the scope"):
         assert_offloadable(JobKind.TRACKING_RUN, outside, TRACKING_REQUEST)
+
+
+def test_a_handler_that_crashes_in_the_happy_path_leg_fails_instead_of_passing_silently():
+    def crashing(ctx, env):
+        raise RuntimeError("the video could not be fetched")
+
+    with pytest.raises(AssertionError, match="did not complete the happy-path run"):
+        assert_offloadable(JobKind.TRACKING_RUN, crashing, TRACKING_REQUEST)

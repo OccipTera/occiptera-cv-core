@@ -355,6 +355,11 @@ def _run_once(kind: JobKind, handler: Callable[[RunContext, OffloadEnv], dict[st
             runner.run_assigned(job_id, run_id, kind)
             if violations:
                 raise violations[0]
+            if api.completed is None:
+                # The runner reports a handler that crashed as a failed run; a happy-path leg that did not complete
+                # proves nothing about the scope, so it fails the check instead of passing silently.
+                detail = (api.failed or {}).get("message", "no outcome was reported")
+                raise AssertionError(f"the handler did not complete the happy-path run: {detail}")
             return
         errors: list[BaseException] = []
 
