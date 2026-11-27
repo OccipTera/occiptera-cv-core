@@ -105,3 +105,21 @@ def test_a_handler_that_calls_the_factory_directly_is_checked_against_the_kits_b
         return {}
 
     assert_offloadable("tracking.run", handler, TRACKING_REQUEST)
+
+
+def test_a_handler_using_the_settings_container_names_is_checked_against_the_logical_scope():
+    from cvf_core.settings import load_worker_settings
+
+    def handler(ctx, env):
+        # What real handlers do: the container names of the worker settings, not the descriptor's logical ones.
+        env.blob.upload_bytes(b"d", load_worker_settings().blob.dataset_container, f"{ctx.job_id}/objects.json")
+        return {}
+
+    assert_offloadable(JobKind.TRACKING_RUN, handler, TRACKING_REQUEST)
+
+    def outside(ctx, env):
+        env.blob.upload_bytes(b"d", load_worker_settings().blob.training_container, "someone-else/model.pt")
+        return {}
+
+    with pytest.raises(Exception, match="outside the scope"):
+        assert_offloadable(JobKind.TRACKING_RUN, outside, TRACKING_REQUEST)

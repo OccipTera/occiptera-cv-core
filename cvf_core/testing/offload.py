@@ -58,6 +58,23 @@ class FolderViolation(AssertionError):
     """The handler wrote outside its run, cache and model folders."""
 
 
+def _logical_container(container: str) -> str:
+    """The broker's logical name for a container, as the real brokered client maps it: a handler passes the container names of the
+    worker settings (``tracking-datasets``, ``job-requests``), the descriptors speak ``datasets`` and ``requests``. A name that is
+    already logical (the kit's own tests use those) is left alone."""
+    from cvf_core.settings import load_worker_settings
+    from cvf_core.settings.tunables import get_tunables
+
+    blob = load_worker_settings().blob
+    return {
+        blob.video_container: "videos",
+        blob.dataset_container: "datasets",
+        blob.training_container: "training",
+        blob.dataset_version_container: "dataset-versions",
+        get_tunables().job_requests_container: "requests",
+    }.get(container, container)
+
+
 class ScopeEnforcingBlobClient:
     """The fake artifact broker: a blob client that refuses every operation outside
     the run's declared scope.
@@ -74,6 +91,7 @@ class ScopeEnforcingBlobClient:
         self._run_id = run_id
 
     def _check(self, container: str, name: str, mode: str) -> None:
+        container = _logical_container(container)
         if not self._scope.allows(container, name, mode):
             raise ScopeViolation(f"{mode} {container}/{name} is outside the scope of {self._job_id}/{self._run_id}")
 
