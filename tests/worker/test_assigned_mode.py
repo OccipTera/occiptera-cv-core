@@ -248,3 +248,17 @@ def test_assigned_mode_ignores_a_storage_connection_that_is_present(monkeypatch)
     monkeypatch.setenv("WORKER_MODE", "assigned")
     blob = load_worker_settings().blob
     assert blob.connection_string is None and blob.auth_mode == "brokered"
+
+
+def test_the_factory_can_be_pointed_at_a_kit_client_and_goes_back_afterwards():
+    from cvf_core.worker.artifacts import override_blob_client
+
+    sentinel = object()
+    set_assigned_context(None)
+    with override_blob_client(sentinel):
+        assert worker_blob_client() is sentinel
+    set_assigned_context(AssignedContext("http://api.test", "1001", "a1", TokenHolder("t")))
+    try:
+        assert isinstance(worker_blob_client(), BrokeredBlobClient)  # no override left behind
+    finally:
+        set_assigned_context(None)

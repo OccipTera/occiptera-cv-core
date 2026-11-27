@@ -7,6 +7,8 @@ credential at all. Nothing else under ``cvf_core/worker`` may call ``build_blob_
 
 from __future__ import annotations
 
+import contextlib
+
 from cvf_core.worker.artifacts.context import get_assigned_context
 from cvf_core.worker.envconfig import env_str
 
@@ -24,8 +26,25 @@ def forbidden_environment() -> list[str]:
     return [name for name in STORAGE_ENV_NAMES if env_str(name)]
 
 
+_override: object | None = None
+
+
+@contextlib.contextmanager
+def override_blob_client(client: object):
+    """Make the factory return ``client`` for a while. For the offload conformance kit only: it lets a handler that calls the
+    factory directly be checked against the kit's scope-enforcing broker instead of a real storage client."""
+    global _override
+    previous, _override = _override, client
+    try:
+        yield
+    finally:
+        _override = previous
+
+
 def worker_blob_client():
     """The blob client for this process."""
+    if _override is not None:
+        return _override
     context = get_assigned_context()
     if context is not None:
         from cvf_core.worker.artifacts.brokered import BrokeredBlobClient
@@ -37,4 +56,4 @@ def worker_blob_client():
     return build_blob_client(load_worker_settings())
 
 
-__all__ = ["STORAGE_ENV_NAMES", "forbidden_environment", "worker_blob_client"]
+__all__ = ["STORAGE_ENV_NAMES", "forbidden_environment", "override_blob_client", "worker_blob_client"]
