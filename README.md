@@ -36,7 +36,7 @@ store was used; a process that starts with it set loads nothing. The bootstrap v
 the environment wins for the endpoint, the label and the cache time, and a blank environment value falls back to the file.
 `APP_CONFIG_CACHE_SECONDS` keeps the fetched store values (without resolved secrets) in a local cache file. A key that looks like
 a secret may only come from Key Vault or the environment, never from the file or a plain store value, except Azurite's public
-development connection string. A worker in `WORKER_MODE=assigned` reads no file and no store. `python -m cvf_core.settings.show
+development connection string; an empty store value is allowed and clears a default of the file (an emulator connection string). A worker in `WORKER_MODE=assigned` reads no file and no store. `python -m cvf_core.settings.show
 [--file PATH] [--endpoint URL] [--label NAME] [--reveal]` prints the summary line and every key with its origin and value,
 secrets masked unless `--reveal`.
 
