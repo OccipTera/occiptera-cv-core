@@ -102,7 +102,7 @@ def prepare_assigned_environment() -> None:
     """Point the paths the handlers already read at the folders the connector gave this run.
 
     Generic for every workload: the run folder becomes ``UPLOAD_DIR`` (scratch and staging), and the connector's input cache
-    holds the cached video, kept between runs (``WORKER_VIDEO_CACHE_PERSIST``). Must run before the handlers are imported,
+    holds the cached video, kept between runs (``WORKER_VIDEO_CACHE_PERSIST``), and the model folder holds model files. Must run before the handlers are imported,
     because they read these paths when they load.
     """
     run_dir = env_str("FOUNDRY_RUN_DIR")
@@ -113,6 +113,11 @@ def prepare_assigned_environment() -> None:
     if cache_dir:
         set_env("SAM2_VIDEO_CACHE_DIR", str(Path(cache_dir) / "videos"))
         set_env("WORKER_VIDEO_CACHE_PERSIST", "1")
+    # The connector's per-role model folder, kept between runs: where a model file fetched on first use is kept, so it is
+    # downloaded once per machine and not once per run.
+    model_dir = env_str("FOUNDRY_MODEL_DIR")
+    if model_dir and not env_str("SAM2_CHECKPOINT_DIR"):
+        set_env("SAM2_CHECKPOINT_DIR", str(Path(model_dir) / "checkpoints"))
 
 
 def run_assigned_worker(handler_loader: HandlerLoader) -> int:
