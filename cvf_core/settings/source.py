@@ -315,10 +315,11 @@ def store_values(endpoint: str, label: str, *, cache_seconds: float = 0, reader:
             )
         if item.secret_uri:
             values[item.key] = (secret_reader or read_secret)(item.secret_uri)
-        elif looks_secret(item.key):
+        elif looks_secret(item.key) and item.value != "":
             raise SettingsSourceError(
                 f"App Configuration {endpoint}: {item.key} holds a secret as a plain value. Store it in Key Vault and make the "
-                "key a Key Vault reference."
+                "key a Key Vault reference. (An empty value is allowed: it clears a default from the settings file, such as an emulator "
+                "connection string.)"
             )
         else:
             values[item.key] = item.value
