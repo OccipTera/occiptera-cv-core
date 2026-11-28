@@ -6,7 +6,8 @@ Layers, later ones win (the code defaults in the loaders sit below all of them):
    Key Vault references, resolved here with the same credential.
 2. Profile files (local runs only): ``<CVF_CONFIG_DIR>/<CVF_PROFILE>.yaml``, then ``<profile>.<overlay>.yaml`` for each name in
    ``CVF_CONFIG_OVERLAYS`` that exists, then ``me.yaml`` if it exists. A file may ``include`` other profiles of the same folder.
-   A key set to null removes the value a lower layer gave it, so the code default applies.
+   A key set to null removes the value a lower layer gave it, so the code default applies. ``require: [NAME, ...]`` lists settings that
+   must have a value after all layers are merged (for example a developer's own queue prefix, which lives in ``me.yaml``).
 3. The process environment.
 
 :func:`apply_settings_sources` runs once per process. It writes every value from layers 1 and 2 into ``os.environ`` unless the
@@ -113,6 +114,14 @@ def _find_config_dir(profile: str, start: Path) -> Path:
     )
 
 
+def _as_list(path: Path, key: str, value: Any) -> list[Any]:
+    if value is None:
+        return []
+    if isinstance(value, list):
+        return value
+    raise SettingsSourceError(f"{path.name}: {key} must be a list")
+
+
 def _scalar(path: Path, key: str, value: Any) -> Any:
     if value is None:
         return _DELETE
@@ -125,7 +134,8 @@ def _scalar(path: Path, key: str, value: Any) -> Any:
     raise SettingsSourceError(f"{path.name}: {key} must be a single value or a list of values")
 
 
-def _read_profile_file(path: Path, folder: Path, seen: tuple[Path, ...], read: list[str]) -> dict[str, Any]:
+def _read_profile_file(path: Path, folder: Path, seen: tuple[Path, ...], read: list[str],
+                       required: list[tuple[str, str]]) -> dict[str, Any]:
     if path in seen:
         raise SettingsSourceError(f"{path.name}: the profiles include each other ({' -> '.join(p.name for p in (*seen, path))})")
     try:
@@ -135,6 +145,10 @@ def _read_profile_file(path: Path, folder: Path, seen: tuple[Path, ...], read: l
     if not isinstance(data, dict):
         raise SettingsSourceError(f"{path.name} must be a mapping of SETTING: value")
     values: dict[str, Any] = {}
+    for name in _as_list(path, "require", data.pop("require", None)):
+        if not isinstance(name, str) or not _KEY.match(name):
+            raise SettingsSourceError(f"{path.name}: require lists setting names (UPPER_CASE), got {name!r}")
+        required.append((name, path.name))
     includes = data.pop("include", None) or []
     for name in [includes] if isinstance(includes, str) else includes:
         if not isinstance(name, str) or not _PROFILE.match(name.removesuffix(".yaml")):
@@ -142,7 +156,7 @@ def _read_profile_file(path: Path, folder: Path, seen: tuple[Path, ...], read: l
         included = folder / f"{name.removesuffix('.yaml')}.yaml"
         if not included.is_file():
             raise SettingsSourceError(f"{path.name} includes {included.name}, which does not exist in {folder}")
-        values.update(_read_profile_file(included, folder, (*seen, path), read))
+        values.update(_read_profile_file(included, folder, (*seen, path), read, required))
     for key, raw in data.items():
         if not isinstance(key, str) or not _KEY.match(key):
             raise SettingsSourceError(f"{path.name}: {key!r} is not a setting name (UPPER_CASE)")
@@ -158,8 +172,11 @@ def _read_profile_file(path: Path, folder: Path, seen: tuple[Path, ...], read: l
 
 
 def read_profile(profile: str, config_dir: Path | None, overlays: Iterable[str], *, start: Path | None = None,
+                 required: list[tuple[str, str]] | None = None,
                  ) -> tuple[dict[str, Any], list[str], dict[str, str]]:
-    """The merged profile values (null = remove), the file names read in order, and the file each key came from."""
+    """The merged profile values (null = remove), the file names read in order, and the file each key came from.
+
+    ``required`` collects the ``require`` entries as (setting, file that asked for it)."""
     if not _PROFILE.match(profile):
         raise SettingsSourceError(f"CVF_PROFILE must be lower-case letters, digits and dashes, got {profile!r}")
     folder = config_dir or _find_config_dir(profile, start or Path.cwd())
@@ -178,8 +195,9 @@ def read_profile(profile: str, config_dir: Path | None, overlays: Iterable[str],
     merged: dict[str, Any] = {}
     origins: dict[str, str] = {}
     read: list[str] = []
+    asked = required if required is not None else []
     for path in paths:
-        values = _read_profile_file(path, folder, (), read)
+        values = _read_profile_file(path, folder, (), read, asked)
         merged.update(values)
         origins.update({key: f"file:{path.name}" for key in values})
     return merged, read, origins
@@ -377,10 +395,11 @@ def apply_settings_sources(environ: MutableMapping[str, str] | None = None, *, r
     profile = (env.get("CVF_PROFILE") or "").strip()
     file_values: dict[str, Any] = {}
     file_origins: dict[str, str] = {}
+    required: list[tuple[str, str]] = []
     if profile:
         config_dir = Path(env["CVF_CONFIG_DIR"]) if not _blank(env.get("CVF_CONFIG_DIR")) else None
         file_values, report.files, file_origins = read_profile(
-            profile, config_dir, _overlays(env.get("CVF_CONFIG_OVERLAYS")), start=start,
+            profile, config_dir, _overlays(env.get("CVF_CONFIG_OVERLAYS")), start=start, required=required,
         )
         report.profile = profile
 
@@ -433,6 +452,12 @@ def apply_settings_sources(environ: MutableMapping[str, str] | None = None, *, r
         else:
             origins[key] = "env"
     report.origins = origins
+    for name, asked_by in required:
+        if _blank(env.get(name)):
+            raise SettingsSourceError(
+                f"{name} must be set for the profile {profile} ({asked_by} requires it). Put it in the config folder's me.yaml "
+                "(your own file, not committed), or in the environment."
+            )
     if profile or endpoint:
         env[LOADED_MARKER] = "1"
         report.injected.append(LOADED_MARKER)
