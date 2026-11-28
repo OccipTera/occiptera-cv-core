@@ -425,3 +425,23 @@ def test_reset_forgets_the_registered_file(tmp_path):
         assert "JOBS_PAGE_DEFAULT" not in env
     finally:
         reset_settings_sources()
+
+
+def test_the_store_clients_do_not_retry_a_429():
+    assert 429 not in source._FAIL_FAST["retry_on_status_codes"]
+    assert source._FAIL_FAST["retry_total"] <= 2
+
+
+def test_a_429_from_the_store_stops_the_start_with_the_quota_message():
+    from azure.core.exceptions import HttpResponseError
+
+    class Response:
+        status_code = 429
+        reason = "Too Many Requests"
+        headers: dict = {}
+
+        def text(self):
+            return ""
+
+    error = HttpResponseError(response=Response())
+    assert "429" in str(source._store_failure("https://store", "api", error))
