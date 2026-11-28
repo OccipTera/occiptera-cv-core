@@ -5,6 +5,7 @@ from cvf_core.settings.source import (
     SettingsSourceError,
     apply_settings_sources,
     ensure_settings_sources,
+    register_service,
     reset_settings_sources,
     settings_report,
 )
@@ -37,6 +38,7 @@ __all__ = [
     "load_json_defaults",
     "load_storage_settings",
     "load_worker_settings",
+    "register_service",
     "reset_settings_sources",
     "settings_report",
 ]
