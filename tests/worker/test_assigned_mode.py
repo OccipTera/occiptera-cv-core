@@ -200,6 +200,23 @@ def test_the_run_folders_are_mapped_for_the_handlers(monkeypatch, tmp_path):
         worker_main.prepare_assigned_environment()
 
 
+def test_the_model_folder_becomes_the_checkpoint_folder_unless_one_is_set(monkeypatch, tmp_path):
+    import os
+
+    monkeypatch.setenv("FOUNDRY_RUN_DIR", str(tmp_path / "run"))
+    monkeypatch.setenv("FOUNDRY_MODEL_DIR", str(tmp_path / "models"))
+    monkeypatch.delenv("SAM2_CHECKPOINT_DIR", raising=False)
+    try:
+        worker_main.prepare_assigned_environment()
+        assert Path(os.environ["SAM2_CHECKPOINT_DIR"]) == tmp_path / "models" / "checkpoints"
+        # An explicit setting is not overridden.
+        os.environ["SAM2_CHECKPOINT_DIR"] = str(tmp_path / "elsewhere")
+        worker_main.prepare_assigned_environment()
+        assert Path(os.environ["SAM2_CHECKPOINT_DIR"]) == tmp_path / "elsewhere"
+    finally:
+        os.environ.pop("SAM2_CHECKPOINT_DIR", None)
+
+
 def test_the_factory_gives_the_brokered_client_only_in_assigned_mode(monkeypatch):
     set_assigned_context(None)
     sentinel = object()
