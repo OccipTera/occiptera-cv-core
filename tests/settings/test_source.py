@@ -57,37 +57,32 @@ def test_no_file_and_no_store_changes_nothing():
 # -- the defaults file --------------------------------------------------------------------------------------------
 
 
-def test_a_defaults_file_gives_its_settings_and_its_app_config_section(tmp_path):
-    write_file(tmp_path, {
-        "appConfig": {"endpoint": "https://store", "label": "api", "cacheSeconds": 600},
-        "settings": {"JOBS_PAGE_DEFAULT": 20},
-    })
-    settings, section = read_defaults(tmp_path / "appsettings.json")
-    assert settings == {"JOBS_PAGE_DEFAULT": "20"}
-    assert section == {"endpoint": "https://store", "label": "api", "cacheSeconds": "600"}
+def test_a_defaults_file_gives_its_settings(tmp_path):
+    write_file(tmp_path, {"settings": {"JOBS_PAGE_DEFAULT": 20}})
+    assert read_defaults(tmp_path / "appsettings.json") == {"JOBS_PAGE_DEFAULT": "20"}
 
 
 def test_a_null_in_a_defaults_file_skips_the_key(tmp_path):
     write_file(tmp_path, {"settings": {"JOBS_PAGE_DEFAULT": None, "AUTH_MODE": "disabled"}})
-    settings, _ = read_defaults(tmp_path / "appsettings.json")
+    settings = read_defaults(tmp_path / "appsettings.json")
     assert settings == {"AUTH_MODE": "disabled"}
 
 
 def test_a_bool_a_number_and_a_list_become_environment_strings(tmp_path):
     write_file(tmp_path, {"settings": {"FLAG": True, "OFF": False, "COUNT": 3, "RATIO": 0.5, "CODECS": ["h264", "hevc"]}})
-    settings, _ = read_defaults(tmp_path / "appsettings.json")
+    settings = read_defaults(tmp_path / "appsettings.json")
     assert settings == {"FLAG": "true", "OFF": "false", "COUNT": "3", "RATIO": "0.5", "CODECS": "h264,hevc"}
 
 
 def test_an_unknown_top_level_key_is_rejected(tmp_path):
-    write_file(tmp_path, {"appConfig": {}, "settings": {}, "extra": {}})
+    write_file(tmp_path, {"settings": {}, "extra": {}})
     with pytest.raises(SettingsSourceError, match="unknown top-level keys"):
         read_defaults(tmp_path / "appsettings.json")
 
 
-def test_an_unknown_app_config_key_is_rejected(tmp_path):
-    write_file(tmp_path, {"appConfig": {"endpoint": "", "host": "x"}})
-    with pytest.raises(SettingsSourceError, match="appConfig has unknown keys"):
+def test_an_app_config_section_in_the_file_is_rejected(tmp_path):
+    write_file(tmp_path, {"appConfig": {"endpoint": "", "label": "api"}, "settings": {}})
+    with pytest.raises(SettingsSourceError, match="APP_CONFIG_ENDPOINT"):
         read_defaults(tmp_path / "appsettings.json")
 
 
@@ -134,7 +129,7 @@ def test_a_secret_key_in_a_defaults_file_is_rejected(tmp_path, name):
 
 def test_an_azurite_connection_string_in_a_defaults_file_is_accepted(tmp_path):
     write_file(tmp_path, {"settings": {"AZURE_BLOB_CONNECTION_STRING": AZURITE}})
-    settings, _ = read_defaults(tmp_path / "appsettings.json")
+    settings = read_defaults(tmp_path / "appsettings.json")
     assert settings["AZURE_BLOB_CONNECTION_STRING"] == AZURITE
 
 
@@ -188,24 +183,27 @@ def test_the_store_beats_the_file_for_a_shared_key(tmp_path):
 # -- the store's bootstrap values ----------------------------------------------------------------------------------
 
 
-def test_the_endpoint_label_and_cache_time_come_from_the_environment_or_the_file(tmp_path):
-    write_file(tmp_path, {"appConfig": {"endpoint": "https://file-store", "label": "file-label", "cacheSeconds": 600}})
+def test_the_environment_label_beats_the_services_own_label(tmp_path):
+    write_file(tmp_path, {"settings": {}})
     env = {"APP_CONFIG_ENDPOINT": "https://env-store", "APP_CONFIG_LABEL": "env-label"}
     report = apply_settings_sources(
-        env, reader=store_reader([]), secret_reader=boom_secret, defaults_file=tmp_path / "appsettings.json",
+        env, reader=store_reader([]), secret_reader=boom_secret, defaults_file=tmp_path / "appsettings.json", label="api",
     )
     assert report.endpoint == "https://env-store"
     assert report.label == "env-label"
 
 
-def test_a_blank_environment_value_falls_back_to_the_file(tmp_path):
-    write_file(tmp_path, {"appConfig": {"endpoint": "https://store", "label": "api"}})
-    env = {"APP_CONFIG_ENDPOINT": "  ", "APP_CONFIG_LABEL": ""}
+def test_a_blank_environment_label_falls_back_to_the_services_label_and_a_blank_endpoint_means_no_store(tmp_path):
+    write_file(tmp_path, {"settings": {}})
+    env = {"APP_CONFIG_ENDPOINT": "https://store", "APP_CONFIG_LABEL": ""}
     report = apply_settings_sources(
-        env, reader=store_reader([]), secret_reader=boom_secret, defaults_file=tmp_path / "appsettings.json",
+        env, reader=store_reader([]), secret_reader=boom_secret, defaults_file=tmp_path / "appsettings.json", label="api",
     )
-    assert report.endpoint == "https://store"
     assert report.label == "api"
+    blank = apply_settings_sources(
+        {"APP_CONFIG_ENDPOINT": "  "}, reader=boom_reader, secret_reader=boom_secret, defaults_file=tmp_path / "appsettings.json", label="api",
+    )
+    assert blank.endpoint == ""
 
 
 def test_cvf_settings_file_replaces_the_registered_file(tmp_path):
@@ -235,7 +233,7 @@ def test_an_invalid_label_is_rejected():
 
 
 def test_a_file_and_no_endpoint_uses_the_file_without_a_store_call(tmp_path):
-    write_file(tmp_path, {"appConfig": {"endpoint": "", "label": "api"}, "settings": {"JOBS_PAGE_DEFAULT": 20}})
+    write_file(tmp_path, {"settings": {"JOBS_PAGE_DEFAULT": 20}})
     env = {}
     report = apply_settings_sources(
         env, reader=boom_reader, secret_reader=boom_secret, defaults_file=tmp_path / "appsettings.json",
@@ -246,9 +244,10 @@ def test_a_file_and_no_endpoint_uses_the_file_without_a_store_call(tmp_path):
 
 
 def test_a_non_numeric_cache_time_is_rejected(tmp_path):
-    write_file(tmp_path, {"appConfig": {"endpoint": "https://store", "label": "api", "cacheSeconds": "soon"}})
+    write_file(tmp_path, {"settings": {}})
+    env = {"APP_CONFIG_ENDPOINT": "https://store", "APP_CONFIG_CACHE_SECONDS": "soon"}
     with pytest.raises(SettingsSourceError, match="APP_CONFIG_CACHE_SECONDS must be a number of seconds"):
-        apply_settings_sources({}, reader=boom_reader, secret_reader=boom_secret, defaults_file=tmp_path / "appsettings.json")
+        apply_settings_sources(env, reader=boom_reader, secret_reader=boom_secret, defaults_file=tmp_path / "appsettings.json", label="api")
 
 
 # -- secrets in the store ------------------------------------------------------------------------------------------

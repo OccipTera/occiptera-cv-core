@@ -18,10 +18,10 @@ pip install "occiptera-cv-core @ git+https://github.com/OccipTera/occiptera-cv-c
 | `cvf_core.testing` | Fakes for tests in every repository (never imported by production code) |
 
 ## Where settings come from
-Each service commits one defaults file next to its package, `appsettings.json`, with two sections: `appConfig` names the
-environment's App Configuration store (`endpoint`, `label`, `cacheSeconds`) and `settings` holds the service's values, keyed by
-environment variable name. The service's package calls `cvf_core.settings.register_service(path)` on import; `CVF_SETTINGS_FILE`
-names a different file. The loaders read the process environment, which `cvf_core.settings.source` merges once per process from
+Each service commits one defaults file next to its package, `appsettings.json`, with one section, `settings`: the service's values,
+keyed by environment variable name. The service's package calls `cvf_core.settings.register_service(path, label)` on import, where
+`label` names its keys in the App Configuration store (`api`, `media-worker`, ...); `CVF_SETTINGS_FILE` names a different file. The
+loaders read the process environment, which `cvf_core.settings.source` merges once per process from
 three layers; later layers win, and the code defaults in the loaders sit below all of them:
 
 1. **The defaults file** — its `settings` section; a null skips the key, a bool becomes `true`/`false`, a list is comma-joined.
@@ -32,9 +32,9 @@ three layers; later layers win, and the code defaults in the loaders sit below a
 The merged values are written into the environment only where it is unset, and `CVF_SETTINGS_LOADED=1` is set when a file or a
 store was used; a process that starts with it set loads nothing. The bootstrap variables (`CVF_SETTINGS_FILE`,
 `CVF_SETTINGS_LOADED`, `APP_CONFIG_ENDPOINT`, `APP_CONFIG_LABEL`, `APP_CONFIG_CACHE_SECONDS`, `AZURE_TENANT_ID`,
-`AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`) may come from the environment or the file's `appConfig` section, never from the store;
-the environment wins for the endpoint, the label and the cache time, and a blank environment value falls back to the file.
-`APP_CONFIG_CACHE_SECONDS` keeps the fetched store values (without resolved secrets) in a local cache file. A key that looks like
+`AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`) come from the environment only, never from the file or the store: `APP_CONFIG_ENDPOINT` names the store (unset means no store),
+`APP_CONFIG_LABEL` overrides the service's label and `APP_CONFIG_CACHE_SECONDS` its cache time.
+The fetched store values (without resolved secrets) are kept in a local cache file for 600 seconds by default; `APP_CONFIG_CACHE_SECONDS=0` turns that off. A key that looks like
 a secret may only come from Key Vault or the environment, never from the file or a plain store value, except Azurite's public
 development connection string; an empty store value is allowed and clears a default of the file (an emulator connection string). A worker in `WORKER_MODE=assigned` reads no file and no store. `python -m cvf_core.settings.show
 [--file PATH] [--endpoint URL] [--label NAME] [--reveal]` prints the summary line and every key with its origin and value,

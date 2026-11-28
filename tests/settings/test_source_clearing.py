@@ -11,17 +11,17 @@ AZURITE = "DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey
 
 def defaults(tmp_path):
     path = tmp_path / "appsettings.json"
-    body = {"appConfig": {"endpoint": "https://s.azconfig.io", "label": "api"}, "settings": {"AZURE_QUEUE_CONNECTION_STRING": AZURITE}}
+    body = {"settings": {"AZURE_QUEUE_CONNECTION_STRING": AZURITE}}
     path.write_text(json.dumps(body), encoding="utf-8")
     return path
 
 
 def test_an_empty_store_value_clears_a_file_default(tmp_path):
-    env = {}
-    apply_settings_sources(env, reader=lambda *_: [StoreItem("AZURE_QUEUE_CONNECTION_STRING", "")], defaults_file=defaults(tmp_path))
+    env = {"APP_CONFIG_ENDPOINT": "https://s.azconfig.io"}
+    apply_settings_sources(env, reader=lambda *_: [StoreItem("AZURE_QUEUE_CONNECTION_STRING", "")], defaults_file=defaults(tmp_path), label="api")
     assert env["AZURE_QUEUE_CONNECTION_STRING"] == ""
 
 
 def test_a_non_empty_secret_in_the_store_is_still_refused(tmp_path):
     with pytest.raises(SettingsSourceError, match="Key Vault"):
-        apply_settings_sources({}, reader=lambda *_: [StoreItem("AZURE_QUEUE_CONNECTION_STRING", "x")], defaults_file=defaults(tmp_path))
+        apply_settings_sources({"APP_CONFIG_ENDPOINT": "https://s.azconfig.io"}, reader=lambda *_: [StoreItem("AZURE_QUEUE_CONNECTION_STRING", "x")], defaults_file=defaults(tmp_path), label="api")
