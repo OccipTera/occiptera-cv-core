@@ -5,7 +5,8 @@ Layers, later ones win (the code defaults in the loaders sit below all of them):
 1. Azure App Configuration: every key with the label ``APP_CONFIG_LABEL`` in the store at ``APP_CONFIG_ENDPOINT``. Secrets are
    Key Vault references, resolved here with the same credential.
 2. Profile files (local runs only): ``<CVF_CONFIG_DIR>/<CVF_PROFILE>.yaml``, then ``<profile>.<overlay>.yaml`` for each name in
-   ``CVF_CONFIG_OVERLAYS`` that exists, then ``me.yaml`` if it exists. A file may ``include`` other profiles of the same folder.
+   ``CVF_CONFIG_OVERLAYS`` that exists, then the personal files ``me.yaml`` (every profile) and ``<profile>.me.yaml`` (this
+   profile only), when they exist. A file may ``include`` other profiles of the same folder.
    A key set to null removes the value a lower layer gave it, so the code default applies. ``require: [NAME, ...]`` lists settings that
    must have a value after all layers are merged (for example a developer's own queue prefix, which lives in ``me.yaml``).
 3. The process environment.
@@ -190,8 +191,9 @@ def read_profile(profile: str, config_dir: Path | None, overlays: Iterable[str],
         candidate = folder / f"{profile}.{overlay}.yaml"
         if candidate.is_file():
             paths.append(candidate)
-    if (folder / "me.yaml").is_file():
-        paths.append(folder / "me.yaml")
+    for personal in ("me.yaml", f"{profile}.me.yaml"):
+        if (folder / personal).is_file():
+            paths.append(folder / personal)
     merged: dict[str, Any] = {}
     origins: dict[str, str] = {}
     read: list[str] = []
@@ -455,8 +457,8 @@ def apply_settings_sources(environ: MutableMapping[str, str] | None = None, *, r
     for name, asked_by in required:
         if _blank(env.get(name)):
             raise SettingsSourceError(
-                f"{name} must be set for the profile {profile} ({asked_by} requires it). Put it in the config folder's me.yaml "
-                "(your own file, not committed), or in the environment."
+                f"{name} must be set for the profile {profile} ({asked_by} requires it). Put it in {profile}.me.yaml in the config "
+                "folder (your own file, not committed), or in the environment."
             )
     if profile or endpoint:
         env[LOADED_MARKER] = "1"
