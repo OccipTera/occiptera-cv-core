@@ -13,7 +13,7 @@ workloads:
     resources:                        # what one run needs on a machine; the server matches it against what a connector offers
       gpus: 1                         # 0 for a CPU-only workload; >1 for a multi-GPU one
       min_vram_mb: 6000               # per GPU
-      min_compute_capability: "7.0"   # the stricter of this and the bundle manifest's list is used
+      min_compute_capability: "7.5"   # CUDA 13 builds of PyTorch start at Turing (7.5): Volta is not in the bundles. Keep in step with the bundles' computeCapabilities
       min_ram_mb: 8000
       scratch_gb: 20                  # free disk in the run folder
     priority: 5                       # order in a pool's waiting line (lower first)
@@ -30,7 +30,7 @@ workloads:
   reanchor.run:
     runtime: tracking
     targets: [cloud, machine]
-    resources: { gpus: 1, min_vram_mb: 6000, min_compute_capability: "7.0", min_ram_mb: 8000, scratch_gb: 10 }
+    resources: { gpus: 1, min_vram_mb: 6000, min_compute_capability: "7.5", min_ram_mb: 8000, scratch_gb: 10 }
     priority: 1                       # started from Fix while the user waits
     max_runtime_minutes: 30
     cancel_grace_seconds: 30
@@ -45,7 +45,7 @@ workloads:
   training.run:
     runtime: training
     targets: [cloud, machine]
-    resources: { gpus: 1, min_vram_mb: 8000, min_compute_capability: "7.0", min_ram_mb: 16000, scratch_gb: 30 }
+    resources: { gpus: 1, min_vram_mb: 8000, min_compute_capability: "7.5", min_ram_mb: 16000, scratch_gb: 30 }
     priority: 5
     max_runtime_minutes: 720
     cancel_grace_seconds: 120
@@ -61,7 +61,7 @@ workloads:
   compute.selftest:                   # the canary: proves the generic path without any kind-specific code
     runtime: tracking
     targets: [machine]
-    resources: { gpus: 1, min_vram_mb: 1000, min_compute_capability: "7.0", min_ram_mb: 2000, scratch_gb: 1 }
+    resources: { gpus: 1, min_vram_mb: 1000, min_compute_capability: "7.5", min_ram_mb: 2000, scratch_gb: 1 }
     priority: 0
     max_runtime_minutes: 5
     cancel_grace_seconds: 10
