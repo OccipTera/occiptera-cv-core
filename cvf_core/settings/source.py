@@ -33,8 +33,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping, MutableMapping
 
-import yaml
-
 logger = logging.getLogger("cvf_core.settings")
 
 # Read from the environment or a profile file only; a store cannot say which store to read, or who this process is.
@@ -138,6 +136,9 @@ def _scalar(path: Path, key: str, value: Any) -> Any:
 def _read_profile_file(path: Path, folder: Path, seen: tuple[Path, ...], read: list[str],
                        required: list[tuple[str, str]], origins: dict[str, str]) -> dict[str, Any]:
     """The values of one file with its includes first; ``origins`` gets the file each key was last set by."""
+    # Imported here: only a process that reads a profile file needs it, and a worker image that names none may not ship PyYAML.
+    import yaml
+
     if path in seen:
         raise SettingsSourceError(f"{path.name}: the profiles include each other ({' -> '.join(p.name for p in (*seen, path))})")
     try:
