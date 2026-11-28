@@ -27,6 +27,7 @@ from typing import Callable
 
 from cvf_core.queue.job_queue import AzureJobQueue
 from cvf_core.queue.messages import JobKind
+from cvf_core.settings.source import ensure_settings_sources
 from cvf_core.settings.tunables import get_tunables
 from cvf_core.worker.artifacts import forbidden_environment
 from cvf_core.worker.artifacts.context import AssignedContext, TokenHolder, set_assigned_context
@@ -152,6 +153,8 @@ def run_worker(default_queues: str, handler_loader: HandlerLoader) -> None:
     logging.basicConfig(
         level=env_str("LOG_LEVEL", "INFO").upper(), format="%(asctime)s %(levelname)s %(name)s: %(message)s"
     )
+    # Where the settings came from (profile, store), names only; the load itself ran on the first read above.
+    logger.info(ensure_settings_sources().summary())
     if worker_mode() == "assigned":
         raise SystemExit(run_assigned_worker(handler_loader))
     runner = build_runner(default_queues, handler_loader)

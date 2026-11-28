@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from cvf_core.settings.env import env_int, env_str, load_json_defaults, section
+from cvf_core.settings.source import ensure_settings_sources
 
 CORE_DEFAULTS_PATH = Path(__file__).parent / "defaults.json"
 
@@ -69,6 +70,7 @@ def core_defaults(overrides: Mapping[str, Any] | None = None) -> dict[str, dict[
 
 
 def load_storage_settings(defaults: Mapping[str, Any] | None = None) -> StorageSettings:
+    ensure_settings_sources()
     cfg = core_defaults(defaults)["storage"]
     account_url = env_str("AZURE_TABLE_ACCOUNT_URL", str(cfg["accountUrl"]))
     key_env_name = str(cfg["accountKeyEnv"])
@@ -113,6 +115,7 @@ def load_storage_settings(defaults: Mapping[str, Any] | None = None) -> StorageS
 def load_blob_settings(defaults: Mapping[str, Any] | None = None, *, brokered: bool = False) -> BlobSettings:
     """The blob settings. ``brokered`` is a worker on a user's machine: it holds no storage address or credential at all
     (every read and write goes through links the API signs), so only the container names are taken from the settings."""
+    ensure_settings_sources()
     cfg = core_defaults(defaults)["blob"]
     blob_account_url = "" if brokered else env_str("AZURE_BLOB_ACCOUNT_URL", str(cfg["accountUrl"]))
     blob_key_env = str(cfg["accountKeyEnv"])
