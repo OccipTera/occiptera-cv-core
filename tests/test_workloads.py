@@ -91,7 +91,7 @@ def test_the_tracking_descriptor_matches_its_declaration():
     d = descriptor(JobKind.TRACKING_RUN)
     assert d.runtime == "tracking"
     assert d.targets == ("cloud", "machine")
-    assert d.resources == workloads.Resources(1, 6000, "7.0", 8000, 20)
+    assert d.resources == workloads.Resources(1, 6000, "7.5", 8000, 20)
     assert d.priority == 5
     assert d.max_runtime_minutes == 240
     assert d.cancel_grace_seconds == 60
