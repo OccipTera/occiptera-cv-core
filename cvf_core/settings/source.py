@@ -136,7 +136,8 @@ def _scalar(path: Path, key: str, value: Any) -> Any:
 
 
 def _read_profile_file(path: Path, folder: Path, seen: tuple[Path, ...], read: list[str],
-                       required: list[tuple[str, str]]) -> dict[str, Any]:
+                       required: list[tuple[str, str]], origins: dict[str, str]) -> dict[str, Any]:
+    """The values of one file with its includes first; ``origins`` gets the file each key was last set by."""
     if path in seen:
         raise SettingsSourceError(f"{path.name}: the profiles include each other ({' -> '.join(p.name for p in (*seen, path))})")
     try:
@@ -157,7 +158,7 @@ def _read_profile_file(path: Path, folder: Path, seen: tuple[Path, ...], read: l
         included = folder / f"{name.removesuffix('.yaml')}.yaml"
         if not included.is_file():
             raise SettingsSourceError(f"{path.name} includes {included.name}, which does not exist in {folder}")
-        values.update(_read_profile_file(included, folder, (*seen, path), read, required))
+        values.update(_read_profile_file(included, folder, (*seen, path), read, required, origins))
     for key, raw in data.items():
         if not isinstance(key, str) or not _KEY.match(key):
             raise SettingsSourceError(f"{path.name}: {key!r} is not a setting name (UPPER_CASE)")
@@ -168,6 +169,7 @@ def _read_profile_file(path: Path, folder: Path, seen: tuple[Path, ...], read: l
                 "or Key Vault (referenced from App Configuration)."
             )
         values[key] = value
+        origins[key] = f"file:{path.name}"
     read.append(path.name)
     return values
 
@@ -199,9 +201,7 @@ def read_profile(profile: str, config_dir: Path | None, overlays: Iterable[str],
     read: list[str] = []
     asked = required if required is not None else []
     for path in paths:
-        values = _read_profile_file(path, folder, (), read, asked)
-        merged.update(values)
-        origins.update({key: f"file:{path.name}" for key in values})
+        merged.update(_read_profile_file(path, folder, (), read, asked, origins))
     return merged, read, origins
 
 

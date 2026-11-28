@@ -100,7 +100,6 @@ def test_a_null_in_a_file_removes_a_store_value(tmp_path):
     assert "BLOB_VIDEO_CONTAINER" not in report.origins
 
 
-@pytest.mark.xfail(strict=True, reason="read_profile attributes a key to the outer file, not the include it came from (source.py read_profile)")
 def test_a_string_include_is_read_before_the_files_own_keys(tmp_path):
     write(tmp_path, "base.yaml", {"JOBS_PAGE_DEFAULT": 10, "BLOB_VIDEO_CONTAINER": "base"})
     write(tmp_path, "dev.yaml", {"include": "base", "BLOB_VIDEO_CONTAINER": "dev"})
@@ -111,7 +110,6 @@ def test_a_string_include_is_read_before_the_files_own_keys(tmp_path):
     assert origins["BLOB_VIDEO_CONTAINER"] == "file:dev.yaml"
 
 
-@pytest.mark.xfail(strict=True, reason="read_profile attributes a key to the outer file, not the include it came from (source.py read_profile)")
 def test_a_list_include_is_read_in_order_before_the_files_own_keys(tmp_path):
     write(tmp_path, "a.yaml", {"A": "1", "B": "1"})
     write(tmp_path, "b.yaml", {"B": "2", "C": "1"})

@@ -24,8 +24,9 @@ layers win, and the code defaults in the loaders sit below all of them:
 1. **Azure App Configuration** — every key with the label `APP_CONFIG_LABEL` in the store at `APP_CONFIG_ENDPOINT`; secrets are
    Key Vault references, resolved at load time.
 2. **Profile files** — `<CVF_CONFIG_DIR>/<CVF_PROFILE>.yaml`, then `<profile>.<overlay>.yaml` for each name in
-   `CVF_CONFIG_OVERLAYS` that exists, then `me.yaml` if it exists. A file may `include` other profiles of the same folder, and a
-   key set to null removes the value a lower layer gave it.
+   `CVF_CONFIG_OVERLAYS` that exists, then the personal files `me.yaml` (every profile) and `<profile>.me.yaml` (that profile
+   only) if they exist. A file may `include` other profiles of the same folder, a key set to null removes the value a lower layer
+   gave it, and `require: [NAME, ...]` makes start-up fail, naming the fix, when a listed setting has no value after the merge.
 3. **The process environment** — an empty value counts as unset, so a profile or store value still applies.
 
 The merged values are written into the environment only where it is unset, and `CVF_SETTINGS_LOADED=1` is set when a profile or a
