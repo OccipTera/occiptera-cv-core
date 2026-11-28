@@ -25,7 +25,7 @@ def test_core_does_not_import_the_api_or_a_worker_service():
 
 
 def test_only_the_settings_modules_read_the_environment():
-    allowed = {"settings/env.py", "settings/storage.py", "settings/tunables.py", "worker/envconfig.py"}
+    allowed = {"settings/env.py", "settings/source.py", "settings/storage.py", "settings/tunables.py", "worker/envconfig.py"}
     offenders = []
     for path in ROOT.rglob("*.py"):
         relative = path.relative_to(ROOT).as_posix()

@@ -20,13 +20,21 @@ def load_json_defaults(path: Path) -> dict[str, Any]:
     return {}
 
 
+def _get(name: str) -> str | None:
+    """The variable after the profile files and the store were merged into the environment (``source.py``)."""
+    from cvf_core.settings.source import ensure_settings_sources
+
+    ensure_settings_sources()
+    return os.environ.get(name)
+
+
 def env_str(name: str, default: str) -> str:
-    value = os.environ.get(name)
+    value = _get(name)
     return value if value not in (None, "") else default
 
 
 def env_int(name: str, default: int) -> int:
-    raw = os.environ.get(name)
+    raw = _get(name)
     if raw in (None, ""):
         return default
     try:
@@ -36,7 +44,7 @@ def env_int(name: str, default: int) -> int:
 
 
 def env_bool(name: str, default: bool) -> bool:
-    raw = os.environ.get(name)
+    raw = _get(name)
     if raw in (None, ""):
         return default
     return raw.strip().lower() in {"1", "true", "yes", "on"}

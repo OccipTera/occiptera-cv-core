@@ -8,13 +8,21 @@ from __future__ import annotations
 import os
 
 _TRUE = {"1", "true", "yes", "on"}
+
+
+def _get(name: str) -> str | None:
+    """The variable after the profile files and the store were merged into the environment (``cvf_core/settings/source.py``)."""
+    from cvf_core.settings.source import ensure_settings_sources
+
+    ensure_settings_sources()
+    return os.environ.get(name)
 _FALSE = {"0", "false", "no", "off"}
 
 
 def env_flag(name: str, default: bool) -> bool:
     """Parse a boolean env var strictly: unset/empty -> ``default``;
     unknown text raises instead of silently counting as true."""
-    raw = os.environ.get(name)
+    raw = _get(name)
     if raw is None or raw.strip() == "":
         return default
     value = raw.strip().lower()
@@ -37,13 +45,13 @@ def set_env(name: str, value: str) -> None:
 
 def env_str(name: str, default: str = "") -> str:
     """A string setting; unset or blank gives ``default``."""
-    raw = os.environ.get(name)
+    raw = _get(name)
     return default if raw is None or raw.strip() == "" else raw.strip()
 
 
 def env_int(name: str, default: int, *, minimum: int | None = None) -> int:
     """An integer setting that fails naming the variable instead of defaulting silently."""
-    raw = os.environ.get(name)
+    raw = _get(name)
     if raw is None or raw.strip() == "":
         return default
     try:
@@ -56,7 +64,7 @@ def env_int(name: str, default: int, *, minimum: int | None = None) -> int:
 
 
 def env_float(name: str, default: float, *, minimum: float | None = None) -> float:
-    raw = os.environ.get(name)
+    raw = _get(name)
     if raw is None or raw.strip() == "":
         return default
     try:

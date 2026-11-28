@@ -207,6 +207,10 @@ def _parse(spec: Tunable, raw: str) -> Any:
 
 
 def load_tunables(environ: dict[str, str] | None = None) -> Tunables:
+    if environ is None:
+        from cvf_core.settings.source import ensure_settings_sources
+
+        ensure_settings_sources()
     env = os.environ if environ is None else environ
     values: dict[str, Any] = {}
     for spec in TUNABLES:
