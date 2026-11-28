@@ -214,13 +214,25 @@ def _store_failure(endpoint: str, label: str, error: Exception) -> SettingsSourc
     return SettingsSourceError(f"{where}: reading the store failed: {error}")
 
 
+# A start-up must not hang on the store: a few quick retries for a passing fault, none for 429 (a Free store's daily quota stays
+# used until midnight UTC, and every retry counts against it), and a short wait if the service asks for one.
+_FAIL_FAST = {
+    "retry_total": 2,
+    "retry_backoff_factor": 0.5,
+    "retry_backoff_max": 5,
+    "retry_on_status_codes": [408, 500, 502, 503, 504],
+    "connection_timeout": 10,
+    "read_timeout": 20,
+}
+
+
 def read_store(endpoint: str, label: str) -> list[StoreItem]:
     """The keys without a label, then the keys with ``label`` (which win); Key Vault references left unresolved.
     Feature flags (keys starting with ``.``) are skipped."""
     from azure.appconfiguration import AzureAppConfigurationClient
 
     try:
-        client = AzureAppConfigurationClient(endpoint, _credential())
+        client = AzureAppConfigurationClient(endpoint, _credential(), **_FAIL_FAST)
         found: dict[str, StoreItem] = {}
         for label_filter in ("\0", label):
             for setting in client.list_configuration_settings(key_filter="*", label_filter=label_filter):
@@ -256,7 +268,7 @@ def read_secret(uri: str) -> str:
 
     vault, name, version = match.groups()
     try:
-        return SecretClient(vault, _credential()).get_secret(name, version).value or ""
+        return SecretClient(vault, _credential(), **_FAIL_FAST).get_secret(name, version).value or ""
     except HttpResponseError as error:
         if error.status_code in (401, 403):
             raise SettingsSourceError(
