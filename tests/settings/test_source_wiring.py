@@ -22,14 +22,13 @@ def service(tmp_path, monkeypatch):
                  "AZURE_BLOB_CONNECTION_STRING"):
         monkeypatch.delenv(name, raising=False)
     (tmp_path / "appsettings.json").write_text(json.dumps({
-        "appConfig": {"endpoint": "", "label": "api"},
         "settings": {
             "JOBS_PAGE_DEFAULT": 7,
             "AZURE_BLOB_ACCOUNT_URL": "http://127.0.0.1:10000/devstoreaccount1",
             "AZURE_BLOB_CONNECTION_STRING": AZURITE,
         },
     }), encoding="utf-8")
-    register_service(tmp_path / "appsettings.json")
+    register_service(tmp_path / "appsettings.json", "api")
     yield tmp_path
     reset_settings_sources()
 

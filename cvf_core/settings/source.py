@@ -4,10 +4,10 @@ Layers, later ones win:
 
 1. The service's own defaults file (``appsettings.json`` next to its package), registered with :func:`register_service`::
 
-       { "appConfig": { "endpoint": "", "label": "api" },
-         "settings": { "AZURE_BLOB_ACCOUNT_URL": "http://127.0.0.1:10000/devstoreaccount1", "AUTH_MODE": "disabled" } }
+       { "settings": { "AZURE_BLOB_ACCOUNT_URL": "http://127.0.0.1:10000/devstoreaccount1", "AUTH_MODE": "disabled" } }
 
-   Setting names are the environment variable names. To run without the hosted store, leave ``endpoint`` empty and edit the defaults.
+   Setting names are the environment variable names. The service's label is not in the file: its package passes it to
+   :func:`register_service`. To run without the hosted store, leave ``APP_CONFIG_ENDPOINT`` unset and edit the defaults.
 2. Azure App Configuration, when an endpoint is set: the keys without a label (shared) and then the keys labelled with the service's
    label (``api``, ``media-worker``, ...). Secrets are Key Vault references, resolved here with the same credential.
 3. The process environment (compose, a shell, the platform). It always wins, so a container or a developer can override any value.
@@ -17,8 +17,9 @@ Layers, later ones win:
 loaders keep reading the environment exactly as before and child processes inherit the merged result without another fetch. A
 service that registered nothing and names no store changes nothing at all.
 
-The endpoint, the label and the cache time can also be given as ``APP_CONFIG_ENDPOINT``, ``APP_CONFIG_LABEL`` and
-``APP_CONFIG_CACHE_SECONDS`` in the environment, which win over the file; ``CVF_SETTINGS_FILE`` names another defaults file.
+The store is named by ``APP_CONFIG_ENDPOINT`` in the environment (nothing else can say which store to read). ``APP_CONFIG_LABEL`` overrides
+the service's label and ``APP_CONFIG_CACHE_SECONDS`` its cache time (default 600; 0 turns the cache off); ``CVF_SETTINGS_FILE`` names
+another defaults file.
 
 A worker in ``assigned`` mode (a user's machine) reads neither the file nor the store: it holds no Azure credential and the
 connector gives it everything it needs.
@@ -39,7 +40,7 @@ from typing import Any, Callable, Mapping, MutableMapping
 
 logger = logging.getLogger("cvf_core.settings")
 
-# Read from the environment or the defaults file's appConfig section only; a store cannot say which store to read.
+# Read from the environment only; a store cannot say which store to read.
 BOOTSTRAP_KEYS = frozenset({
     "CVF_SETTINGS_FILE", "CVF_SETTINGS_LOADED",
     "APP_CONFIG_ENDPOINT", "APP_CONFIG_LABEL", "APP_CONFIG_CACHE_SECONDS",
@@ -99,14 +100,18 @@ class SourceReport:
 
 # -- the defaults file --------------------------------------------------------------------------------------------------
 
+DEFAULT_CACHE_SECONDS = 600.0
+
 _registered: Path | None = None
+_registered_label: str = ""
 _report: SourceReport | None = None
 
 
-def register_service(defaults_file: str | Path) -> None:
-    """Name the defaults file of this service (its package calls this when it is imported, before any setting is read)."""
-    global _registered
+def register_service(defaults_file: str | Path, label: str = "") -> None:
+    """Name the defaults file and the store label of this service (its package calls this when it is imported, before any setting is read)."""
+    global _registered, _registered_label
     _registered = Path(defaults_file)
+    _registered_label = label
     if _report is not None:
         logger.warning("settings: %s was registered after the settings were loaded; it is not used", defaults_file)
 
@@ -123,8 +128,8 @@ def _scalar(path: Path, key: str, value: Any) -> str | None:
     raise SettingsSourceError(f"{path.name}: {key} must be a single value or a list of values")
 
 
-def read_defaults(path: Path) -> tuple[dict[str, str], dict[str, str]]:
-    """The file's ``settings`` (as strings) and its ``appConfig`` section (endpoint, label, cacheSeconds)."""
+def read_defaults(path: Path) -> dict[str, str]:
+    """The file's ``settings``, as strings."""
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except OSError as error:
@@ -132,17 +137,16 @@ def read_defaults(path: Path) -> tuple[dict[str, str], dict[str, str]]:
     except ValueError as error:
         raise SettingsSourceError(f"{path.name} is not valid JSON: {error}") from None
     if not isinstance(data, dict):
-        raise SettingsSourceError(f"{path.name} must be an object with \"appConfig\" and \"settings\"")
-    unknown = set(data) - {"appConfig", "settings"}
+        raise SettingsSourceError(f"{path.name} must be an object with \"settings\"")
+    unknown = set(data) - {"settings"}
     if unknown:
-        raise SettingsSourceError(f"{path.name}: unknown top-level keys {sorted(unknown)} (expected appConfig and settings)")
-    section = data.get("appConfig") or {}
+        raise SettingsSourceError(
+            f"{path.name}: unknown top-level keys {sorted(unknown)} (expected settings only: the store's endpoint is APP_CONFIG_ENDPOINT "
+            "and the label is given by the service's package)"
+        )
     values = data.get("settings") or {}
-    if not isinstance(section, dict) or not isinstance(values, dict):
-        raise SettingsSourceError(f"{path.name}: appConfig and settings must be objects")
-    bad = set(section) - {"endpoint", "label", "cacheSeconds"}
-    if bad:
-        raise SettingsSourceError(f"{path.name}: appConfig has unknown keys {sorted(bad)} (endpoint, label, cacheSeconds)")
+    if not isinstance(values, dict):
+        raise SettingsSourceError(f"{path.name}: settings must be an object")
     settings: dict[str, str] = {}
     for key, raw in values.items():
         if not _KEY.match(key):
@@ -158,7 +162,7 @@ def read_defaults(path: Path) -> tuple[dict[str, str], dict[str, str]]:
                 "(dev/.secrets.env) or in Key Vault (referenced from App Configuration)."
             )
         settings[key] = value
-    return settings, {k: ("" if v is None else str(v)) for k, v in section.items()}
+    return settings
 
 
 # -- App Configuration ---------------------------------------------------------------------------------------------------
@@ -334,7 +338,8 @@ def _blank(value: str | None) -> bool:
 
 
 def apply_settings_sources(environ: MutableMapping[str, str] | None = None, *, reader: StoreReader | None = None,
-                           secret_reader: SecretReader | None = None, defaults_file: Path | None = None) -> SourceReport:
+                           secret_reader: SecretReader | None = None, defaults_file: Path | None = None,
+                           label: str | None = None) -> SourceReport:
     """Merge the defaults file and the store into the environment (once per process) and say where each value came from."""
     global _report
     env = os.environ if environ is None else environ
@@ -357,26 +362,25 @@ def apply_settings_sources(environ: MutableMapping[str, str] | None = None, *, r
     named = env.get("CVF_SETTINGS_FILE")
     path = Path(named) if not _blank(named) else (defaults_file or _registered)
     file_settings: dict[str, str] = {}
-    section: dict[str, str] = {}
     if path is not None:
-        file_settings, section = read_defaults(path)
+        file_settings = read_defaults(path)
         report.file = path.name
 
-    def boot(name: str, key: str) -> str:
-        """An appConfig value: the environment, else the file."""
+    def boot(name: str, default: str) -> str:
+        """A store setting: the environment, else the service's own value."""
         value = env.get(name)
-        return str(value).strip() if not _blank(value) else section.get(key, "").strip()
+        return str(value).strip() if not _blank(value) else default
 
     store: dict[str, str] = {}
-    endpoint = boot("APP_CONFIG_ENDPOINT", "endpoint").rstrip("/")
+    endpoint = boot("APP_CONFIG_ENDPOINT", "").rstrip("/")
     if endpoint:
-        label = boot("APP_CONFIG_LABEL", "label")
+        label = boot("APP_CONFIG_LABEL", label if label is not None else _registered_label)
         if not _LABEL.match(label):
             raise SettingsSourceError(
-                f"App Configuration {endpoint} needs the service's label (\"appConfig\": {{\"label\": \"api\"}} in its settings file, "
+                f"App Configuration {endpoint} needs the service's label (register_service(path, label) in its package, "
                 f"or APP_CONFIG_LABEL): lower-case letters, digits and dashes, got {label!r}"
             )
-        raw_cache = boot("APP_CONFIG_CACHE_SECONDS", "cacheSeconds") or "0"
+        raw_cache = boot("APP_CONFIG_CACHE_SECONDS", str(DEFAULT_CACHE_SECONDS))
         try:
             cache_seconds = float(raw_cache)
         except ValueError:
@@ -414,13 +418,14 @@ def settings_report() -> SourceReport | None:
 
 def reset_settings_sources(environ: MutableMapping[str, str] | None = None) -> None:
     """Forget the load and the registered file, and take the values the load wrote back out of the environment (tests and tools only)."""
-    global _report, _registered
+    global _report, _registered, _registered_label
     env = os.environ if environ is None else environ
     if _report is not None:
         for key in _report.injected:
             env.pop(key, None)
     _report = None
     _registered = None
+    _registered_label = ""
 
 
 def describe(report: SourceReport, environ: Mapping[str, str] | None = None, *, reveal: bool = False) -> list[tuple[str, str, str]]:
