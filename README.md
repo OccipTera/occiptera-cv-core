@@ -3,7 +3,7 @@
 The code the CV Foundry API and its workers share. Install it from a release tag:
 
 ```
-pip install "occiptera-cv-core @ git+https://github.com/OccipTera/occiptera-cv-core.git@v0.4.1"
+pip install "occiptera-cv-core @ git+https://github.com/OccipTera/occiptera-cv-core.git@v0.7.0"
 ```
 
 | Package | What it holds |
@@ -11,7 +11,7 @@ pip install "occiptera-cv-core @ git+https://github.com/OccipTera/occiptera-cv-c
 | `cvf_core.settings` | Storage connections, tunables, the worker's settings |
 | `cvf_core.blob` | Blob client, key layout, local staging |
 | `cvf_core.queue` | Queue messages and the Azure Storage Queue adapter |
-| `cvf_core.domain` | Models, quality check, overrides, training preparation, dataset versions, catalogue |
+| `cvf_core.domain` | Models, quality check, overrides, training preparation, dataset versions, catalogue, frame table, media contracts |
 | `cvf_core.worker` | The queue loop, runner, events, liveness, environment helpers, job I/O |
 | `cvf_core.auth` | Token claims, ownership, the auth pipeline |
 | `cvf_core.logging` | Log events, sanitising, metrics |

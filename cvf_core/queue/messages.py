@@ -23,6 +23,8 @@ class JobKind(str, Enum):
     REANCHOR_RUN = "reanchor.run"
     TRAINING_RUN = "training.run"
     MEDIA_PROBE = "media.probe"
+    # The frame-preserving playback copy: its own queue, so a long encode never holds up probes or exports.
+    MEDIA_PLAYBACK = "media.playback"
     QUALITY_RUN = "quality.run"
     DATASET_PREPARE = "dataset.prepare"
     DATASET_EXPORT = "dataset.export"
@@ -36,6 +38,7 @@ QUEUE_FOR_KIND: dict[JobKind, str] = {
     JobKind.REANCHOR_RUN: "jobs-reanchor",
     JobKind.TRAINING_RUN: "jobs-training",
     JobKind.MEDIA_PROBE: "jobs-media",
+    JobKind.MEDIA_PLAYBACK: "jobs-playback",
     JobKind.QUALITY_RUN: "jobs-media",
     JobKind.DATASET_PREPARE: "jobs-media",
     JobKind.DATASET_EXPORT: "jobs-media",

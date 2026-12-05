@@ -19,7 +19,7 @@ from typing import Any, Callable
 class Tunable:
     key: str  # attribute name on ``Tunables``
     env: str
-    kind: str  # "int" | "float" | "csv"
+    kind: str  # "int" | "float" | "bool" | "str" | "list" | "csv"
     default: Any
     doc: str
     minimum: float | None = None
@@ -145,6 +145,29 @@ TUNABLES: tuple[Tunable, ...] = (
             "Most frames accepted in one video.", 1, 100_000_000, "api,worker"),
     Tunable("media_probe_timeout_seconds", "MEDIA_PROBE_TIMEOUT_SECONDS", "int", 120,
             "Time limit for each ffprobe / ffmpeg call.", 5, 3600, "worker"),
+    Tunable("video_range_max_bytes", "VIDEO_RANGE_MAX_BYTES", "int", 8 * 1024**2,
+            "Most bytes the video route answers an open-ended range (bytes=N-) with; the browser asks again as it plays.",
+            1024**2, 64 * 1024**2, "api"),
+    Tunable("review_batch_max_frames", "REVIEW_BATCH_MAX_FRAMES", "int", 64,
+            "Most frames one review batch request returns.", 1, 64, "api"),
+    Tunable("playback_copy_enabled", "PLAYBACK_COPY_ENABLED", "bool", False,
+            "Make smaller playback copies of heavy videos (costs compute and storage). Off: the player uses the source.",
+            None, None, "api"),
+    Tunable("playback_copy_max_height", "PLAYBACK_COPY_MAX_HEIGHT", "int", 1080,
+            "A video taller than this gets a playback copy, and the copy is at most this tall.", 144, 4320, "api"),
+    Tunable("playback_copy_max_bitrate", "PLAYBACK_COPY_MAX_BITRATE", "int", 12_000_000,
+            "A video with a higher bit rate (bits per second) than this gets a playback copy.", 100_000, 1_000_000_000, "api"),
+    Tunable("playback_copy_max_keyframe_seconds", "PLAYBACK_COPY_MAX_KEYFRAME_SECONDS", "float", 2.0,
+            "A video with a longer gap between keyframes than this gets a playback copy.", 0.1, 600.0, "api"),
+    Tunable("playback_copy_crf", "PLAYBACK_COPY_CRF", "int", 23,
+            "x264 quality of the playback copy (lower is better and bigger).", 15, 40, "api"),
+    Tunable("playback_copy_maxrate", "PLAYBACK_COPY_MAXRATE", "int", 8_000_000,
+            "Highest bit rate (bits per second) of the playback copy.", 500_000, 100_000_000, "api"),
+    Tunable("playback_copy_disk_budget_bytes", "PLAYBACK_COPY_DISK_BUDGET_BYTES", "int", 6 * 1024**3,
+            "Largest playback copy the job's disk allows; long videos get a lower bit rate to fit it.",
+            100 * 1024**2, 100 * 1024**3, "api"),
+    Tunable("playback_copy_timeout_seconds", "PLAYBACK_COPY_TIMEOUT_SECONDS", "int", 14400,
+            "Time limit for encoding one playback copy.", 60, 86400, "worker"),
     Tunable("max_request_body_bytes", "MAX_REQUEST_BODY_BYTES", "int", 10 * 1024 * 1024,
             "Largest accepted request body (all API requests are JSON; videos upload straight to blob). 0 disables.", 0, 1024 * 1024 * 1024, "api"),
     Tunable("rate_limit_read_per_minute", "RATE_LIMIT_READ_PER_MINUTE", "int", 1200,
@@ -181,6 +204,11 @@ def _parse(spec: Tunable, raw: str) -> Any:
         convert = float
     elif spec.kind == "str":
         return raw.strip()
+    elif spec.kind == "bool":
+        text = raw.strip().lower()
+        if text not in ("true", "false", "1", "0"):
+            raise ValueError(f"Environment variable {spec.env} must be true or false, got {raw!r}")
+        return text in ("true", "1")
     elif spec.kind == "list":
         items = tuple(p.strip().lower() for p in raw.split(",") if p.strip())
         if not items:
@@ -233,6 +261,8 @@ def reset_tunables_cache() -> None:
 def _default_text(spec: Tunable) -> str:
     if spec.kind in ("csv", "list"):
         return ",".join(spec.default)
+    if spec.kind == "bool":
+        return "true" if spec.default else "false"
     if spec.kind == "str" and spec.default == "":
         return "(empty)"
     return str(spec.default)

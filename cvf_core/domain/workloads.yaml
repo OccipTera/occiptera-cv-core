@@ -73,6 +73,7 @@ workloads:
       write:
         - { container: requests, prefix: "selftest/{run_id}/" }
   media.probe:     { runtime: media, targets: [cloud] }
+  media.playback:  { runtime: media, targets: [cloud] }
   quality.run:     { runtime: media, targets: [cloud] }
   dataset.prepare: { runtime: media, targets: [cloud] }
   dataset.export:  { runtime: media, targets: [cloud] }

@@ -7,6 +7,9 @@ The key scheme (job-anchored):
 
     {job_id}/{guid}.mp4                        # a job's active video
     {job_id}/{guid}.mp4.jpg                     # the video's first-frame thumbnail
+    {job_id}/{guid}.mp4.sprite.jpg              # the timeline preview sprite
+    {job_id}/{guid}.mp4.frames.json.gz          # the frame table (``domain.frame_table``)
+    {job_id}/{guid}.mp4.playback.mp4            # the smaller playback copy
     {job_id}/removed/{guid}.mp4                # a job's replaced videos
     {job_id}/masks/000001_obj1.png             # dataset files
     {job_id}/labels/000001.txt
@@ -61,6 +64,16 @@ def thumbnail_key(job_id: str, video_file: str) -> str:
 def scrub_key(job_id: str, video_file: str) -> str:
     """Container-relative key for the timeline preview sprite (``{job_id}/{video_file}.sprite.jpg``)."""
     return f"{job_id}/{video_file}.sprite.jpg"
+
+
+def frame_table_key(job_id: str, video_file: str) -> str:
+    """Container-relative key (``source-videos``) for the video's frame table (``{job_id}/{video_file}.frames.json.gz``)."""
+    return f"{job_id}/{video_file}.frames.json.gz"
+
+
+def playback_copy_key(job_id: str, video_file: str) -> str:
+    """Container-relative key (``source-videos``) for the video's playback copy (``{job_id}/{video_file}.playback.mp4``)."""
+    return f"{job_id}/{video_file}.playback.mp4"
 
 
 def legacy_video_key(video_id: str) -> str:
@@ -129,6 +142,8 @@ __all__ = [
     "video_key",
     "removed_video_key",
     "scrub_key",
+    "frame_table_key",
+    "playback_copy_key",
     "thumbnail_key",
     "legacy_video_key",
     "dataset_prefix",
