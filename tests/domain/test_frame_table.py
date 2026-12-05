@@ -201,6 +201,23 @@ def test_same_frames_finds_the_first_differing_frame():
         source.same_frames(source, tolerance_ticks=-1)
 
 
+def test_same_frames_never_tolerates_half_a_frame_or_more_on_a_coarse_timescale():
+    def table(timescale, ticks):
+        return FrameTable.from_pts(timescale, ticks)
+
+    source = table(30, [0, 1, 2, 3, 4])
+    assert source.same_frames(table(30, [0, 2, 3, 4, 5])) == (False, 1)
+    assert source.same_frames(table(30, [0, 2, 3, 4, 5]), tolerance_ticks=100) == (False, 1)
+    assert source.same_frames(table(30, [7, 8, 9, 10, 11])) == (True, None)
+    assert table(60, [0, 2, 4]).same_frames(table(60, [0, 3, 4])) == (False, 1)
+    # Three ticks a frame leaves room for one tick; four ticks does not make two acceptable.
+    assert table(90, [0, 3, 6]).same_frames(table(90, [0, 4, 6])) == (True, None)
+    assert table(120, [0, 4, 8]).same_frames(table(120, [0, 6, 8]), tolerance_ticks=2) == (False, 1)
+    # A finer copy: under half a source frame passes, half a frame does not.
+    assert source.same_frames(table(300, [0, 14, 20, 30, 40])) == (True, None)
+    assert source.same_frames(table(300, [0, 15, 20, 30, 40])) == (False, 1)
+
+
 def test_same_frames_compares_the_running_time_not_each_gap():
     source = FrameTable.from_pts(1000, [0, 10, 20, 30])
     drifting = FrameTable.from_pts(1000, [0, 11, 22, 33])  # every gap within a tick, the times not

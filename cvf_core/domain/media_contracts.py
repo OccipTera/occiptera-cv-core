@@ -72,6 +72,26 @@ class PlaybackState(str, Enum):
     SKIPPED = "skipped"
 
 
+class ScrubLayout(_Wire):
+    """How the timeline preview sprite is laid out: what the probe's ``scrub`` holds, and the playback copy's.
+
+    The bounds follow the ``scrub_*`` settings (at most 400 pictures, ten to a row, 640 pixels wide).
+    """
+
+    cols: int = Field(ge=1, le=10)
+    rows: int = Field(ge=1, le=400)
+    count: int = Field(ge=1, le=400)
+    tile_width: int = Field(ge=32, le=640)
+    tile_height: int = Field(ge=2, le=65535)  # the largest side a JPEG can have
+    interval_seconds: float = Field(gt=0, le=7 * 86400)
+
+    @model_validator(mode="after")
+    def _pictures_fit_the_grid(self) -> ScrubLayout:
+        if self.count > self.cols * self.rows:
+            raise ValueError("count does not fit in cols x rows")
+        return self
+
+
 class PlaybackResult(_Wire):
     """The ``media.playback`` result. ``ready`` always names the copy and its ETag."""
 
@@ -82,8 +102,7 @@ class PlaybackResult(_Wire):
     size_bytes: int | None = Field(default=None, ge=0)
     reason: str | None = Field(default=None, max_length=200)  # a stable code, never tool output
     first_mismatch: int | None = Field(default=None, ge=0)  # the first frame the copy got wrong
-    # The timeline sprite cut from the same decode (``cols``, ``rows``, ... as in the probe's ``scrub``).
-    scrub: dict[str, Any] | None = None
+    scrub: ScrubLayout | None = None  # the timeline sprite cut from the same decode
 
     @model_validator(mode="after")
     def _ready_has_a_copy(self) -> PlaybackResult:
@@ -92,4 +111,4 @@ class PlaybackResult(_Wire):
         return self
 
 
-__all__ = ["PlaybackRequest", "PlaybackResult", "PlaybackState", "ProbeFrameFields", "ProbeRequest"]
+__all__ = ["PlaybackRequest", "PlaybackResult", "PlaybackState", "ProbeFrameFields", "ProbeRequest", "ScrubLayout"]

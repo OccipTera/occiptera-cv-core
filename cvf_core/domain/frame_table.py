@@ -181,8 +181,9 @@ class FrameTable:
         Call it on the source's table with the copy's. Each frame's time is measured **from its own video's
         first frame**, so a copy that starts at another time (ffmpeg's ``-start_at_zero``) still matches:
         a player must therefore find each video's offset from its first presented frame. Times may differ by
-        ``tolerance_ticks`` ticks of this table's timescale; the timescales may differ (the comparison is exact
-        integer arithmetic). ``index`` is the first frame that differs; when one video is just shorter, it is
+        ``tolerance_ticks`` ticks of this table's timescale, and always by less than half this table's shortest
+        frame duration, so a coarse timescale cannot hide a shifted frame (durations of 1 or 2 ticks need equal
+        ticks). The timescales may differ (the comparison is exact integer arithmetic). ``index`` is the first frame that differs; when one video is just shorter, it is
         the first frame the other does not have. Rotation, keyframes and the last frame's duration are not
         compared: a copy is stored upright and has its own keyframes.
         """
@@ -190,8 +191,10 @@ class FrameTable:
             raise ValueError("tolerance_ticks must not be negative")
         mine, theirs = self._ticks(), other._ticks()
         allowed = tolerance_ticks * other.timescale
+        half_frame = min(delta for _, delta in self.runs) * other.timescale
         for index, (a, b) in enumerate(zip(mine, theirs)):
-            if abs((a - mine[0]) * other.timescale - (b - theirs[0]) * self.timescale) > allowed:
+            apart = abs((a - mine[0]) * other.timescale - (b - theirs[0]) * self.timescale)
+            if apart > allowed or 2 * apart >= half_frame:
                 return False, index
         if self.count != other.count:
             return False, min(self.count, other.count)

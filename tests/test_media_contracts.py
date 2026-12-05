@@ -9,6 +9,7 @@ from cvf_core.domain.media_contracts import (
     PlaybackState,
     ProbeFrameFields,
     ProbeRequest,
+    ScrubLayout,
 )
 from cvf_core.domain.workloads import descriptor
 from cvf_core.queue.messages import QUEUE_FOR_KIND, SCHEMA_VERSION, JobKind, JobMessage
@@ -69,6 +70,19 @@ def test_playback_documents():
     for bad in ({"state": "ready"}, {"state": "done"}, {"state": "failed", "firstMismatch": -1}):
         with pytest.raises(ValidationError):
             PlaybackResult.model_validate({"video_id": "v.mp4", **bad})
+
+
+def test_the_sprite_layout_is_typed_and_bounded():
+    layout = {"cols": 10, "rows": 3, "count": 25, "tileWidth": 160, "tileHeight": 90, "intervalSeconds": 1.04}
+    result = PlaybackResult.model_validate({"video_id": "v.mp4", "state": "skipped", "scrub": layout})
+    assert isinstance(result.scrub, ScrubLayout)
+    assert result.model_dump(by_alias=True)["scrub"] == layout
+    for bad in ({"cols": 11}, {"count": 31}, {"count": 0}, {"rows": 401}, {"tileWidth": 5000},
+                {"tileHeight": 1}, {"intervalSeconds": 0}, {"intervalSeconds": float("inf")}):
+        with pytest.raises(ValidationError):
+            ScrubLayout.model_validate({**layout, **bad})
+    with pytest.raises(ValidationError):
+        ScrubLayout.model_validate({"cols": 1})
 
 
 def test_the_new_tunables_and_their_bounds():
