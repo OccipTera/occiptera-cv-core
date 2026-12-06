@@ -161,7 +161,7 @@ TUNABLES: tuple[Tunable, ...] = (
             "A video with a longer gap between keyframes than this gets a playback copy.", 0.1, 600.0, "api"),
     Tunable("playback_copy_crf", "PLAYBACK_COPY_CRF", "int", 23,
             "x264 quality of the playback copy (lower is better and bigger).", 15, 40, "api"),
-    Tunable("playback_copy_maxrate", "PLAYBACK_COPY_MAXRATE", "int", 8_000_000,
+    Tunable("playback_copy_maxrate", "PLAYBACK_COPY_MAXRATE", "int", 14_000_000,
             "Highest bit rate (bits per second) of the playback copy.", 500_000, 100_000_000, "api"),
     Tunable("playback_copy_disk_budget_bytes", "PLAYBACK_COPY_DISK_BUDGET_BYTES", "int", 6 * 1024**3,
             "Largest playback copy the job's disk allows; long videos get a lower bit rate to fit it.",
