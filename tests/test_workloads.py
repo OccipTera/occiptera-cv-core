@@ -39,7 +39,7 @@ def test_the_offloadable_kinds_are_tracking_reanchor_and_training():
 
 
 def test_a_kind_without_machine_is_never_offloadable():
-    for kind in (JobKind.MEDIA_PROBE, JobKind.QUALITY_RUN, JobKind.DATASET_PREPARE, JobKind.DATASET_EXPORT):
+    for kind in (JobKind.MEDIA_PROBE, JobKind.MEDIA_PLAYBACK, JobKind.QUALITY_RUN, JobKind.DATASET_PREPARE, JobKind.DATASET_EXPORT):
         assert not offloadable(kind)
         assert "machine" not in descriptor(kind).targets
 
@@ -124,6 +124,7 @@ def test_an_offloadable_kind_missing_a_required_field_is_refused():
           compute.selftest: {runtime: tracking, targets: [machine], priority: 0, max_runtime_minutes: 5,
                             cancel_grace_seconds: 10, min_connector: "0.1.0",
                             artifacts: {read: [], write: []}}
+          media.playback: {runtime: media, targets: [cloud]}
           media.probe: {runtime: media, targets: [cloud]}
           quality.run: {runtime: media, targets: [cloud]}
           dataset.prepare: {runtime: media, targets: [cloud]}
@@ -157,6 +158,7 @@ def test_a_cloud_only_kind_with_resources_is_refused():
                             resources: {gpus: 1, min_vram_mb: 1000, min_compute_capability: "7.0",
                                         min_ram_mb: 2000, scratch_gb: 1},
                             artifacts: {read: [], write: []}}
+          media.playback: {runtime: media, targets: [cloud]}
           media.probe: {runtime: media, targets: [cloud],
                        resources: {gpus: 0, min_vram_mb: 0, min_compute_capability: "0.0",
                                    min_ram_mb: 1000, scratch_gb: 1}}
@@ -178,6 +180,7 @@ def test_an_unknown_key_is_rejected():
           compute.selftest: {runtime: tracking, targets: [machine], priority: 0, max_runtime_minutes: 5,
                             cancel_grace_seconds: 10, min_connector: "0.1.0",
                             artifacts: {read: [], write: []}}
+          media.playback: {runtime: media, targets: [cloud]}
           media.probe: {runtime: media, targets: [cloud]}
           quality.run: {runtime: media, targets: [cloud]}
           dataset.prepare: {runtime: media, targets: [cloud]}
@@ -199,6 +202,7 @@ def test_a_kind_without_a_descriptor_is_refused():
                             resources: {gpus: 1, min_vram_mb: 1000, min_compute_capability: "7.0",
                                         min_ram_mb: 2000, scratch_gb: 1},
                             artifacts: {read: [], write: [{container: requests, prefix: "selftest/{run_id}/"}]}}
+          media.playback: {runtime: media, targets: [cloud]}
           media.probe: {runtime: media, targets: [cloud]}
           quality.run: {runtime: media, targets: [cloud]}
           dataset.export: {runtime: media, targets: [cloud]}
@@ -222,6 +226,7 @@ def test_a_machine_only_kind_with_a_queue_entry_is_refused(monkeypatch):
                             resources: {gpus: 1, min_vram_mb: 1000, min_compute_capability: "7.0",
                                         min_ram_mb: 2000, scratch_gb: 1},
                             artifacts: {read: [], write: [{container: requests, prefix: "selftest/{run_id}/"}]}}
+          media.playback: {runtime: media, targets: [cloud]}
           media.probe: {runtime: media, targets: [cloud]}
           quality.run: {runtime: media, targets: [cloud]}
           dataset.prepare: {runtime: media, targets: [cloud]}
@@ -255,6 +260,7 @@ def test_a_prefix_template_must_end_in_a_slash():
                             resources: {gpus: 1, min_vram_mb: 1000, min_compute_capability: "7.0",
                                         min_ram_mb: 2000, scratch_gb: 1},
                             artifacts: {read: [], write: []}}
+          media.playback: {runtime: media, targets: [cloud]}
           media.probe: {runtime: media, targets: [cloud]}
           quality.run: {runtime: media, targets: [cloud]}
           dataset.prepare: {runtime: media, targets: [cloud]}

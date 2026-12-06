@@ -11,7 +11,13 @@ import through the DI container.
 
 from __future__ import annotations
 
-from cvf_core.blob.client import BlobClient, BlobStorageError
+from cvf_core.blob.client import (
+    BlobClient,
+    BlobModifiedError,
+    BlobRangeError,
+    BlobStorageError,
+    RangeStream,
+)
 from cvf_core.blob.staging import StagingArea
 from cvf_core.settings import HasBlobSettings
 
@@ -22,6 +28,9 @@ def build_blob_client(settings: HasBlobSettings) -> BlobClient:
 
 
 __all__ = [
+    "BlobModifiedError",
+    "BlobRangeError",
+    "RangeStream",
     "BlobClient",
     "BlobStorageError",
     "StagingArea",
