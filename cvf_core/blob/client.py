@@ -97,6 +97,28 @@ def _total_from_content_range(value: Any) -> int | None:
     return int(total) if total.isdigit() else None
 
 
+def _wait_for_copy(dest: Any, started: Any, dest_key: str) -> None:
+    """Wait until a server-side copy into ``dest`` has finished; a failed or aborted copy raises ``BlobStorageError``.
+
+    A copy inside one account normally finishes at once and says so in the answer to the start call. Otherwise the blob's
+    properties carry the status as ``props.copy.status`` (there is no ``copy_status`` on them, only on the start answer).
+    """
+    import time as _time
+
+    status = (started or {}).get("copy_status")
+    for _ in range(max(1, int(get_tunables().blob_copy_timeout_seconds / 0.5))):
+        if status == "success":
+            return
+        if status in ("failed", "aborted"):
+            raise BlobStorageError(f"copy failed for {dest_key}")
+        _time.sleep(0.5)
+        copy = getattr(dest.get_blob_properties(), "copy", None)
+        if copy is None:
+            return  # not a copied blob: nothing to wait for
+        status = getattr(copy, "status", None)
+    raise BlobStorageError(f"copy did not complete for {dest_key}")
+
+
 def _is_transient(exc: Exception) -> bool:
     """True for errors worth retrying (throttling / server / network)."""
     if isinstance(exc, (ServiceRequestError, IncompleteReadError, ConnectionError, TimeoutError)):
@@ -616,21 +638,7 @@ class BlobClient:
         def _op() -> None:
             src = self._container(src_container).get_blob_client(src_key)
             dest = self._container(dest_container).get_blob_client(dest_key)
-            started = dest.start_copy_from_url(src.url)
-            # A copy inside one account normally finishes at once and says so: no need to ask again.
-            if (started or {}).get("copy_status") == "success":
-                return
-            import time as _time
-
-            for _ in range(max(1, int(get_tunables().blob_copy_timeout_seconds / 0.5))):
-                props = dest.get_blob_properties()
-                status = getattr(props.copy, "status", None) if getattr(props, "copy", None) else None
-                if status in (None, "success"):
-                    return
-                if status in ("failed", "aborted"):
-                    raise BlobStorageError(f"copy failed for {dest_key}")
-                _time.sleep(0.5)
-            raise BlobStorageError(f"copy did not complete for {dest_key}")
+            _wait_for_copy(dest, dest.start_copy_from_url(src.url), dest_key)
 
         self._execute(_op, f"copy {src_container}/{src_key} -> {dest_container}/{dest_key}")
 
@@ -649,20 +657,7 @@ class BlobClient:
             src = self._container(container).get_blob_client(src_key)
             dest = self._container(container).get_blob_client(dest_key)
             # Server-side copy (same account) — no data through the API.
-            dest.start_copy_from_url(src.url)
-            # Poll until the copy completes (bounded). A fresh copy reports
-            # copy_status as None/pending until the service flips it to success.
-            import time as _time
-
-            for _ in range(max(1, int(get_tunables().blob_copy_timeout_seconds / 0.5))):
-                props = dest.get_blob_properties()
-                status = getattr(props, "copy_status", None)
-                if status == "success":
-                    return
-                if status == "failed":
-                    raise BlobStorageError(f"copy failed for {dest_key}")
-                _time.sleep(0.5)
-            raise BlobStorageError(f"copy did not complete for {dest_key}")
+            _wait_for_copy(dest, dest.start_copy_from_url(src.url), dest_key)
 
         self._execute(_op, f"move {container}/{src_key} -> {dest_key}")
         # Delete the source only after a confirmed copy.
