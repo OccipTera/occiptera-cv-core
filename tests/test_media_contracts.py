@@ -91,7 +91,7 @@ def test_the_new_tunables_and_their_bounds():
     assert t.rate_limit_video_per_minute == 6000
     assert t.playback_copy_enabled is False
     assert (t.playback_copy_max_height, t.playback_copy_max_bitrate) == (1080, 12_000_000)
-    assert (t.playback_copy_max_keyframe_seconds, t.playback_copy_crf, t.playback_copy_maxrate) == (2.0, 23, 8_000_000)
+    assert (t.playback_copy_max_keyframe_seconds, t.playback_copy_crf, t.playback_copy_maxrate) == (2.0, 23, 14_000_000)
     assert (t.playback_copy_disk_budget_bytes, t.playback_copy_timeout_seconds) == (6 * 1024**3, 14400)
     assert load_tunables({"PLAYBACK_COPY_ENABLED": "True"}).playback_copy_enabled is True
     assert load_tunables({"PLAYBACK_COPY_ENABLED": "0"}).playback_copy_enabled is False
