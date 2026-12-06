@@ -1,11 +1,11 @@
 """``open_range_stream``: one storage call per stream, in the real client and in the fake."""
 
+import threading
 from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
 
 import pytest
-from azure.core import MatchConditions
-from azure.core.exceptions import ResourceModifiedError, ResourceNotFoundError
 
 from cvf_core.blob import BlobClient, BlobModifiedError, BlobRangeError, BlobStorageError, keys
 from cvf_core.testing import FakeBlobClient
@@ -14,109 +14,145 @@ DATA = bytes(range(256)) * 40  # 10240 bytes
 WHEN = datetime(2026, 1, 2, tzinfo=timezone.utc)
 
 
-class Downloader:
-    """What ``download_blob`` returns, as far as the client uses it."""
+class Storage(ThreadingHTTPServer):
+    """A local stand-in for the blob service's GET, so the real SDK pipeline runs (auth, errors, streaming)."""
 
-    def __init__(self, offset, length, pieces=4096, fail=None, short=0):
-        self.data = DATA[offset:offset + length]
-        self.size = len(self.data)
-        self.properties = SimpleNamespace(
-            content_range=f"bytes {offset}-{offset + length - 1}/{len(DATA)}", etag='"abc"', last_modified=WHEN,
-        )
-        self.pieces, self.fail, self.short = pieces, fail, short
+    daemon_threads = True
 
-    def chunks(self):
-        sent = self.data[: len(self.data) - self.short]
-        for start in range(0, len(sent), self.pieces):
-            yield sent[start:start + self.pieces]
-            if self.fail:
-                raise self.fail
+    def __init__(self):
+        super().__init__(("127.0.0.1", 0), Handler)
+        self.requests: list[dict] = []
+        self.status, self.content_range, self.short, self.gate = 206, None, 0, None
+
+    def handle_error(self, request, client_address):
+        pass  # a client that stops reading is part of the tests
 
 
-class Container:
-    def __init__(self, error=None, **downloader):
-        self.calls, self.error, self.downloader = [], error, downloader
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
 
-    def get_blob_client(self, key):
-        return self
+    def do_GET(self):
+        server = self.server
+        headers = {name.lower(): value for name, value in self.headers.items()}
+        server.requests.append(headers)
+        first, last = map(int, headers["x-ms-range"].removeprefix("bytes=").split("-"))
+        last = min(last, len(DATA) - 1)
+        if server.status != 206:
+            self.send_response(server.status)
+            if server.status == 416:
+                self.send_header("Content-Range", f"bytes */{len(DATA)}")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        body = DATA[first:last + 1]
+        self.send_response(206)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Content-Range", server.content_range or f"bytes {first}-{last}/{len(DATA)}")
+        self.send_header("Content-Encoding", "gzip")  # stored bytes must come through undecoded
+        self.send_header("ETag", '"abc"')
+        self.send_header("Last-Modified", "Fri, 02 Jan 2026 00:00:00 GMT")
+        self.end_headers()
+        body = body[: len(body) - server.short]
+        if server.gate is None:
+            self.wfile.write(body)
+            return
+        self.wfile.write(body[: len(body) // 2])
+        self.wfile.flush()
+        server.released = server.gate.wait(10)
+        self.wfile.write(body[len(body) // 2:])
 
-    def download_blob(self, **kwargs):
-        self.calls.append(kwargs)
-        if self.error:
-            raise self.error
-        return Downloader(kwargs["offset"], kwargs["length"], **self.downloader)
+
+@pytest.fixture
+def storage():
+    server = Storage()
+    thread = threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True)
+    thread.start()
+    yield server
+    server.shutdown()
+    server.server_close()
 
 
-def real_client(container) -> BlobClient:
-    client = BlobClient.__new__(BlobClient)
-    client._retry_max, client._retry_backoff = 1, 0.0
-    client._containers = {"videos": container}
-    return client
+def real_client(storage) -> BlobClient:
+    return BlobClient(SimpleNamespace(
+        auth_mode="connection_string", retry_max_attempts=1, retry_backoff_seconds=0.0,
+        connection_string=("DefaultEndpointsProtocol=http;AccountName=dev;AccountKey=a2V5;"
+                           f"BlobEndpoint=http://127.0.0.1:{storage.server_port}/dev;"),
+    ))
 
 
-def http_error(kind, status, headers=None):
-    error = kind(message="x")
-    error.status_code = status
-    error.response = SimpleNamespace(headers=headers or {})
-    return error
-
-
-def test_one_call_gives_the_facts_and_the_bytes():
-    container = Container()
-    stream = real_client(container).open_range_stream("videos", "k", 100, 6000, chunk_size=1000)
+def test_one_get_gives_the_facts_and_the_bytes(storage):
+    stream = real_client(storage).open_range_stream("videos", "k", 100, 6000, chunk_size=1000)
     assert (stream.size, stream.offset, stream.length, stream.etag, stream.last_modified) == (10240, 100, 6000, "abc", WHEN)
     pieces = list(stream)
     assert b"".join(pieces) == DATA[100:6100]
     assert max(map(len, pieces)) <= 1000
-    assert container.calls == [{"offset": 100, "length": 6000}]
+    [request] = storage.requests
+    assert request["x-ms-range"] == "bytes=100-6099"
+    assert request["authorization"].startswith("SharedKey dev:")
+    assert "if-match" not in request
 
 
-def test_a_range_past_the_end_is_cut_to_the_blob():
-    stream = real_client(Container()).open_range_stream("videos", "k", 10000, 8_000_000)
+def test_the_first_bytes_arrive_before_storage_has_sent_the_rest(storage, monkeypatch):
+    monkeypatch.setattr("cvf_core.blob.client._CONNECTION_BLOCK_BYTES", 1024)
+    storage.gate = threading.Event()
+    pieces = iter(real_client(storage).open_range_stream("videos", "k", 0, 8000))
+    first = next(pieces)  # the server is still holding back the second half
+    storage.gate.set()
+    assert first + b"".join(pieces) == DATA[:8000]
+    assert storage.released and len(first) == 1024
+
+
+def test_a_range_past_the_end_is_cut_to_the_blob(storage):
+    stream = real_client(storage).open_range_stream("videos", "k", 10000, 8_000_000)
     assert (stream.size, stream.length) == (10240, 240)
     assert b"".join(stream) == DATA[10000:]
 
 
-def test_an_etag_makes_the_read_conditional():
-    container = Container()
-    real_client(container).open_range_stream("videos", "k", 0, 10, etag="abc")
-    assert container.calls == [{"offset": 0, "length": 10, "etag": '"abc"', "match_condition": MatchConditions.IfNotModified}]
+@pytest.mark.parametrize("etag", ["abc", '"abc"'])
+def test_an_etag_makes_the_read_conditional(storage, etag):
+    list(real_client(storage).open_range_stream("videos", "k", 0, 10, etag=etag))
+    assert [request["if-match"] for request in storage.requests] == ['"abc"']
 
 
-def test_storage_errors_keep_the_module_contract():
-    cases = [
-        (http_error(ResourceNotFoundError, 404), FileNotFoundError),
-        (http_error(ResourceModifiedError, 412), BlobModifiedError),
-        (http_error(ResourceModifiedError, 403), BlobStorageError),
-    ]
-    for error, expected in cases:
-        with pytest.raises(expected):
-            real_client(Container(error=error)).open_range_stream("videos", "k", 0, 10, etag="abc")
-    past = http_error(ResourceModifiedError, 416, {"Content-Range": "bytes */10240"})
+@pytest.mark.parametrize("status, expected", [
+    (404, FileNotFoundError), (412, BlobModifiedError), (403, BlobStorageError), (401, BlobStorageError),
+])
+def test_storage_errors_keep_the_module_contract(storage, status, expected):
+    storage.status = status
+    with pytest.raises(expected):
+        real_client(storage).open_range_stream("videos", "k", 0, 10, etag="abc")
+    assert len(storage.requests) == 1
+
+
+def test_a_range_that_starts_past_the_end_says_the_size(storage):
+    storage.status = 416
     with pytest.raises(BlobRangeError) as raised:
-        real_client(Container(error=past)).open_range_stream("videos", "k", 20000, 10)
+        real_client(storage).open_range_stream("videos", "k", 20000, 10)
     assert raised.value.size == 10240
 
 
-def test_a_failure_while_reading_is_a_storage_error():
-    for fail, expected in (
-        (ConnectionError("gone"), BlobStorageError),
-        (http_error(ResourceModifiedError, 412), BlobModifiedError),
-    ):
-        stream = real_client(Container(fail=fail)).open_range_stream("videos", "k", 0, 9000)
-        with pytest.raises(expected):
-            list(stream)
-    with pytest.raises(BlobStorageError, match="bytes"):
-        list(real_client(Container(short=5)).open_range_stream("videos", "k", 0, 9000))
+@pytest.mark.parametrize("content_range", ["nonsense", "bytes 5-9/10240", "bytes 0-9/*"])
+def test_an_answer_for_another_range_is_refused(storage, content_range):
+    storage.content_range = content_range
+    with pytest.raises(BlobStorageError, match="range asked for"):
+        real_client(storage).open_range_stream("videos", "k", 0, 10)
+
+
+def test_a_body_cut_short_is_a_storage_error(storage):
+    storage.short = 5
+    stream = real_client(storage).open_range_stream("videos", "k", 0, 9000)
+    with pytest.raises(BlobStorageError):
+        list(stream)
 
 
 @pytest.mark.parametrize("offset, length, chunk", [(-1, 1, 1), (0, 0, 1), (0, 1, 0)])
-def test_bad_arguments_make_no_call(tmp_path, offset, length, chunk):
-    container, fake = Container(), FakeBlobClient(tmp_path)
-    for client in (real_client(container), fake):
+def test_bad_arguments_make_no_call(tmp_path, storage, offset, length, chunk):
+    fake = FakeBlobClient(tmp_path)
+    for client in (real_client(storage), fake):
         with pytest.raises(ValueError):
             client.open_range_stream("videos", "k", offset, length, chunk_size=chunk)
-    assert container.calls == [] and fake.calls == []
+    assert storage.requests == [] and fake.calls == []
 
 
 def test_the_fake_streams_with_one_call(tmp_path):

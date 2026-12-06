@@ -14,9 +14,11 @@ from __future__ import annotations
 
 import io
 import logging
+import re
 import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any, BinaryIO, Callable, Iterable, Iterator
 
@@ -28,6 +30,7 @@ from azure.core.exceptions import (
     ServiceRequestError,
 )
 from azure.storage.blob import BlobBlock, BlobServiceClient, ContentSettings
+from azure.storage.blob._generated.models import ModifiedAccessConditions
 
 from cvf_core.settings import BlobSettings
 from cvf_core.settings.tunables import get_tunables
@@ -58,6 +61,10 @@ class BlobRangeError(BlobStorageError):
 
 # The largest piece a range stream hands out unless the caller asks for another.
 RANGE_STREAM_CHUNK_BYTES = 4 * 1024 * 1024
+# How much is read from the connection at a time (the SDK's default is 4 KiB). A range stream hands out its
+# first piece once this much has arrived, so it bounds the wait for the first byte.
+_CONNECTION_BLOCK_BYTES = 256 * 1024
+_CONTENT_RANGE = re.compile(r"bytes (\d+)-(\d+)/(\d+)")
 
 
 @dataclass
@@ -67,7 +74,7 @@ class RangeStream:
     ``size`` is the **whole blob's** size and ``offset``/``length`` what the iterator yields (``length`` is cut
     at the end of the blob), so ``Content-Range`` is ``bytes {offset}-{offset + length - 1}/{size}``.
     ``etag`` has no quotes, as in ``get_properties``. A failure while iterating raises
-    ``BlobStorageError`` (``BlobModifiedError`` when the blob changed under the read).
+    ``BlobStorageError``.
     """
 
     size: int
@@ -125,10 +132,11 @@ class BlobClient:
             self._service_client = BlobServiceClient(
                 account_url=settings.account_url,
                 credential=self._credential,
+                connection_data_block_size=_CONNECTION_BLOCK_BYTES,
             )
         elif settings.connection_string:
             self._service_client = BlobServiceClient.from_connection_string(
-                settings.connection_string
+                settings.connection_string, connection_data_block_size=_CONNECTION_BLOCK_BYTES
             )
         else:
             raise ValueError("Blob connection string is required in connection_string mode")
@@ -397,12 +405,16 @@ class BlobClient:
         chunk_size: int = RANGE_STREAM_CHUNK_BYTES,
         etag: str | None = None,
     ) -> RangeStream:
-        """Open ``[offset, offset+length)`` of a blob with **one** ``download_blob`` call and stream it.
+        """Open ``[offset, offset+length)`` of a blob with **one** HTTP GET and stream its body as it arrives.
 
-        The facts (size, ETag, last modified) come from that same call, so no properties read is needed.
-        The SDK fetches up to its first-request size (32 MiB) at once, so ranges up to that are one HTTP
-        request; a longer one is continued in pieces pinned to the same ETag. ``chunk_size`` is the largest
-        piece the iterator yields. With ``etag`` the read is conditional (``If-Match``).
+        The facts (size, ETag, last modified) are headers of that same response, so no properties read is
+        needed. ``download_blob`` is not used: it holds back the first byte until it has the whole range (up
+        to 32 MiB), so this calls the SDK's generated download operation, which keeps the client's
+        authentication, retries and error types. A connection lost in the body is not resumed: the iterator
+        raises. ``chunk_size`` is the largest piece the iterator yields; pieces are also no larger than one
+        connection read (256 KiB). With ``etag`` the read is conditional (``If-Match``).
+
+        The connection is held until the iterator is finished or discarded.
 
         Raises ``FileNotFoundError`` (missing blob), ``BlobModifiedError`` (``etag`` no longer matches),
         ``BlobRangeError`` (``offset`` at or past the end) and ``BlobStorageError`` (anything else).
@@ -412,16 +424,20 @@ class BlobClient:
 
         def _op() -> Any:
             blob = self._container(container).get_blob_client(key)
+            conditions = None
             if etag:
-                from azure.core import MatchConditions
-
                 quoted = etag if etag.startswith(('"', "W/")) else f'"{etag}"'
-                return blob.download_blob(offset=offset, length=length, etag=quoted,
-                                          match_condition=MatchConditions.IfNotModified)
-            return blob.download_blob(offset=offset, length=length)
+                conditions = ModifiedAccessConditions(if_match=quoted)
+            # The generated operation (private to the SDK; tests/blob/test_range_stream.py drives it over HTTP).
+            return blob._client.blob.download(
+                range=f"bytes={offset}-{offset + length - 1}",
+                modified_access_conditions=conditions,
+                decompress=False,  # the range counts the stored bytes
+                cls=lambda pipeline_response, body, _headers: (pipeline_response.http_response, body),
+            )
 
         try:
-            downloader = self._execute(_op, context)
+            response, body = self._execute(_op, context)
         except BlobStorageError as exc:
             cause = exc.__cause__ or exc
             if _is_missing(cause):
@@ -435,30 +451,31 @@ class BlobClient:
                                      _total_from_content_range(headers.get("Content-Range"))) from exc
             raise
 
-        properties = downloader.properties
-        total = _total_from_content_range(properties.content_range)
-        if total is None:
-            raise BlobStorageError(f"{context}: storage did not say how large the blob is")
-        expected = int(downloader.size)
+        headers = response.headers
+        served = _CONTENT_RANGE.fullmatch(str(headers.get("Content-Range") or ""))
+        if served is None or int(served[1]) != offset:
+            response.internal_response.close()
+            raise BlobStorageError(f"{context}: storage did not answer with the range asked for")
+        expected = int(served[2]) - offset + 1
 
         def _chunks() -> Iterator[bytes]:
             sent = 0
             try:
-                for piece in downloader.chunks():
+                for piece in body:
                     for start in range(0, len(piece), chunk_size):
                         part = piece[start:start + chunk_size]
                         sent += len(part)
                         yield part
             except Exception as exc:  # noqa: BLE001 - one exception type out of this module
-                if getattr(exc, "status_code", None) == 412:
-                    raise BlobModifiedError(f"blob changed while it was read: {container}/{key}") from exc
                 raise _wrap(exc, context) from exc
+            finally:
+                response.internal_response.close()
             if sent != expected:
                 raise BlobStorageError(f"{context}: got {sent} bytes of {expected}")
 
         return RangeStream(
-            size=total, offset=offset, length=expected, etag=str(properties.etag).strip('"'),
-            last_modified=properties.last_modified, chunks=_chunks(),
+            size=int(served[3]), offset=offset, length=expected, etag=str(headers.get("ETag") or "").strip('"'),
+            last_modified=parsedate_to_datetime(headers["Last-Modified"]), chunks=_chunks(),
         )
 
     def stage_block(self, container: str, key: str, block_id: str, data: BinaryIO, size: int | None = None) -> None:
