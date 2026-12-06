@@ -88,6 +88,7 @@ def test_the_sprite_layout_is_typed_and_bounded():
 def test_the_new_tunables_and_their_bounds():
     t = load_tunables({})
     assert (t.video_range_max_bytes, t.review_batch_max_frames) == (8 * 1024**2, 64)
+    assert t.rate_limit_video_per_minute == 6000
     assert t.playback_copy_enabled is False
     assert (t.playback_copy_max_height, t.playback_copy_max_bitrate) == (1080, 12_000_000)
     assert (t.playback_copy_max_keyframe_seconds, t.playback_copy_crf, t.playback_copy_maxrate) == (2.0, 23, 8_000_000)

@@ -174,6 +174,9 @@ TUNABLES: tuple[Tunable, ...] = (
             "Per-user (else per-IP) read requests allowed per minute. 0 disables the limit.", 0, 1000000, "api"),
     Tunable("rate_limit_write_per_minute", "RATE_LIMIT_WRITE_PER_MINUTE", "int", 600,
             "Per-user (else per-IP) command requests (POST/PUT/PATCH/DELETE) allowed per minute. 0 disables the limit.", 0, 1000000, "api"),
+    Tunable("rate_limit_video_per_minute", "RATE_LIMIT_VIDEO_PER_MINUTE", "int", 6000,
+            "Per-user requests per minute to the video route made with a playback ticket (each seek takes several). 0 disables the limit.",
+            0, 1000000, "api"),
     Tunable("allowed_video_extensions", "ALLOWED_VIDEO_EXTENSIONS", "csv", (".mp4", ".webm", ".mov"),
             "Comma-separated video file extensions accepted for upload.", None, None, "api"),
 )

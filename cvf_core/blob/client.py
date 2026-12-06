@@ -30,7 +30,6 @@ from azure.core.exceptions import (
     ServiceRequestError,
 )
 from azure.storage.blob import BlobBlock, BlobServiceClient, ContentSettings
-from azure.storage.blob._generated.models import ModifiedAccessConditions
 
 from cvf_core.settings import BlobSettings
 from cvf_core.settings.tunables import get_tunables
@@ -426,6 +425,10 @@ class BlobClient:
             blob = self._container(container).get_blob_client(key)
             conditions = None
             if etag:
+                # Private to the SDK, like the operation below; imported here so that a release which moves it
+                # breaks only a conditional read, not every service that imports this module.
+                from azure.storage.blob._generated.models import ModifiedAccessConditions
+
                 quoted = etag if etag.startswith(('"', "W/")) else f'"{etag}"'
                 conditions = ModifiedAccessConditions(if_match=quoted)
             # The generated operation (private to the SDK; tests/blob/test_range_stream.py drives it over HTTP).
