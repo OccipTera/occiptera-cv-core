@@ -5,6 +5,9 @@ worker API, run the handler while a heartbeat thread keeps the queue message
 and the run lease alive, then report the outcome. Handlers know nothing about
 queues or leases; they get a :class:`RunContext`.
 
+The run lease the API holds is the one that counts. The queue message is housekeeping: an extend, delete or poison move
+that fails is logged and the work goes on; the message ends by itself when its time-to-live runs out.
+
 ``WORKER_MODE=single`` handles one message and returns (ACA Job);
 ``loop`` polls with backoff (local compose); ``assigned`` runs the one attempt a connector already claimed for it on a
 user's machine (:meth:`Runner.run_assigned`): no queue, a run token instead of a shared secret.
@@ -267,7 +270,7 @@ class Runner:
         except ApiConflict:
             # Already finished, cancelled or owned by someone else: this
             # delivery is redundant.
-            self._queue.delete(received)
+            self._delete(received)
             return
         except Exception:
             logger.exception("Claim failed for %s/%s; leaving the message to reappear", msg.job_id, msg.attempt_id)
@@ -345,8 +348,14 @@ class Runner:
             logger.exception("Could not report the outcome for %s/%s", job_id, attempt_id)
 
     def _delete(self, received: ReceivedMessage | None) -> None:
-        if received is not None and self._queue is not None:
+        """Remove the message. A failure is logged: a later delivery is answered 409 at claim, or the message expires."""
+        if received is None or self._queue is None:
+            return
+        try:
             self._queue.delete(received)
+        except Exception:
+            logger.warning("Could not delete the queue message for %s/%s",
+                           received.message.job_id, received.message.attempt_id, exc_info=True)
 
     def _poison(self, received: ReceivedMessage) -> None:
         msg = received.message
@@ -356,16 +365,33 @@ class Runner:
                            safe_message="The job failed after repeated attempts.", retryable=False)
         except Exception:
             logger.warning("Could not mark %s/%s failed before moving it to poison", msg.job_id, msg.attempt_id)
-        self._queue.move_to_poison(received)
+        try:
+            self._queue.move_to_poison(received)
+        except Exception:
+            logger.warning("Could not move the message for %s/%s to the poison queue",
+                           msg.job_id, msg.attempt_id, exc_info=True)
 
     def _heartbeat_loop(self, received, ctx, cancel, lease_lost, stop) -> None:
         job_id, attempt_id = ctx.job_id, ctx.attempt_id
         last_success = time.monotonic()
+        extend_warned = False
         while not stop.wait(self.config.heartbeat_seconds):
             touch()
             try:
                 if received is not None and self._queue is not None:
-                    self._queue.extend(received, self.config.lease_seconds)
+                    try:
+                        self._queue.extend(received, self.config.lease_seconds)
+                    except LookupError:
+                        raise
+                    except Exception as exc:
+                        # Refused, or the message is gone or about to expire. The API heartbeat below still decides
+                        # whether the lease is held. This repeats on every beat, so only the first one is a warning.
+                        if extend_warned:
+                            logger.debug("Could not extend the queue message for %s/%s: %s", job_id, attempt_id, exc)
+                        else:
+                            extend_warned = True
+                            logger.warning("Could not extend the queue message for %s/%s; carrying on with the "
+                                           "API heartbeat", job_id, attempt_id, exc_info=True)
                 view = self._api.heartbeat(job_id, attempt_id, self.config.worker_id, **ctx.snapshot())
                 last_success = time.monotonic()
                 if view.get("cancelRequested"):

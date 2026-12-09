@@ -19,6 +19,10 @@ from cvf_core.queue.messages import JobMessage, poison_queue_for
 
 logger = logging.getLogger(__name__)
 
+# How long a work message lives. One nobody can process (a worker that cannot start, a refused delete) ends by itself.
+# A run that outlasts its message carries on: the API heartbeat holds its lease. Poison messages keep the default.
+MESSAGE_TTL_SECONDS = 24 * 60 * 60
+
 
 @dataclass
 class ReceivedMessage:
@@ -174,12 +178,12 @@ class AzureJobQueue:
 
         client = self._client(message.queue)
         try:
-            return client.send_message(message.to_wire()).id
+            return client.send_message(message.to_wire(), time_to_live=MESSAGE_TTL_SECONDS).id
         except ResourceNotFoundError:
             # The queue was never provisioned (fresh environment): create it
             # once and retry rather than losing the dispatch.
             self.ensure_queues([message.queue, poison_queue_for(message.queue)])
-            return client.send_message(message.to_wire()).id
+            return client.send_message(message.to_wire(), time_to_live=MESSAGE_TTL_SECONDS).id
 
     def receive(self, queue: str, visibility_timeout: int) -> ReceivedMessage | None:
         for msg in self._client(queue).receive_messages(
@@ -189,7 +193,10 @@ class AzureJobQueue:
                 parsed = JobMessage.from_wire(msg.content)
             except Exception:  # noqa: BLE001 - an undecodable message can never succeed
                 logger.error("Dropping undecodable queue message %s on %s", msg.id, queue)
-                self._client(queue).delete_message(msg.id, msg.pop_receipt)
+                try:
+                    self._client(queue).delete_message(msg.id, msg.pop_receipt)
+                except Exception:  # noqa: BLE001 - it reappears and is dropped again until it expires
+                    logger.warning("Could not delete the undecodable message %s on %s", msg.id, queue, exc_info=True)
                 continue
             return ReceivedMessage(
                 message=parsed,
