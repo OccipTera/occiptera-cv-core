@@ -204,4 +204,4 @@ documents:
     help: Every metric after every epoch.
   - id: confusion-matrix
     title: Confusion matrix
-    help: For each real class, how often the model called it each class. Rows are the true class, columns what the model said; "background" holds missed objects and false alarms.
+    help: For each real class, how often the model called it each class. Rows are the true class, columns what the model said; "background" holds missed objects and false alarms. It counts every guess the model made with at least 25% confidence, so it can show more false alarms than the Precision score, which is measured where the model does best.
