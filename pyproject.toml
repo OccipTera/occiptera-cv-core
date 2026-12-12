@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "occiptera-cv-core"
-version = "0.7.2"
+version = "0.8.0"
 description = "Code the API and the workers share: queue messages, blob access, settings, domain rules, auth, logging and the worker runtime."
 readme = "README.md"
 requires-python = ">=3.12"
@@ -35,7 +35,7 @@ include = ["cvf_core*"]
 
 [tool.setuptools.package-data]
 "cvf_core.settings" = ["defaults.json"]
-"cvf_core.domain" = ["catalog.yaml", "workloads.yaml"]
+"cvf_core.domain" = ["catalog.yaml", "workloads.yaml", "training_contract.yaml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

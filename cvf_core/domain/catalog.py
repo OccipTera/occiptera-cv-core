@@ -35,6 +35,8 @@ class TrackingModel:
 class TrainingModel:
     id: str
     name: str
+    # The training family (see training_contract.yaml) that trains this base model.
+    family: str = "ultralytics.detect"
 
 
 @dataclass(frozen=True)
@@ -49,6 +51,9 @@ class Catalog:
     def tracking_model(self, model_id: str | None) -> TrackingModel:
         """The named model, or the default for a missing or unknown id (legacy jobs)."""
         return next((m for m in self.tracking_models if m.id == model_id), self.default_tracking_model)
+
+    def training_model(self, model_id: str | None) -> TrainingModel | None:
+        return next((m for m in self.training_models if m.id == model_id), None)
 
     @property
     def training_model_ids(self) -> tuple[str, ...]:
@@ -105,9 +110,15 @@ def parse_catalog(text: str) -> Catalog:
     if sum(1 for m in tracking if m.default) != 1:
         raise ValueError("catalog.yaml: exactly one tracking model must have 'default: true'")
     training = tuple(
-        TrainingModel(id=e["id"], name=e["name"])
+        TrainingModel(id=e["id"], name=e["name"], family=e.get("family") or "ultralytics.detect")
         for e in _entries(data.get("training_models"), "training_models", ("id", "name"))
     )
+    from cvf_core.domain.training_contract import load_training_contract
+
+    families = {f.id for f in load_training_contract().families}
+    for model in training:
+        if model.family not in families:
+            raise ValueError(f"catalog.yaml: training model {model.id!r}: unknown family {model.family!r}")
     return Catalog(tracking_models=tracking, training_models=training)
 
 

@@ -1,0 +1,207 @@
+# The training contract: what a user can set for a training run, the presets that fill those settings,
+# the numbers a run records for each epoch, how the web app draws them, and the result documents a run
+# may leave behind. It is framework neutral: nothing here names a library. The training worker maps these
+# values onto a framework in an adapter, and the API serves this file whole so the web app renders its
+# form and results panel from it. Read and checked by cvf_core/domain/training_contract.py; any mistake
+# raises ValueError naming the entry.
+#
+# To add a model family: add it under 'families', list it in the 'families' of each parameter and metric it
+# supports, and add anything new (a parameter, a metric, a chart, a tile, a document) with its plain text.
+version: 1
+
+families:
+  - id: ultralytics.detect
+    label: Object detection (YOLO)
+    help: Finds and boxes objects of the classes you labelled, in every frame.
+
+# 'default' is what the framework does when the value is left out (null: its own choice). Parameters marked
+# 'advanced' are shown in a closed Advanced section. 'legacyKey' is the key older workers read.
+parameters:
+  - id: epochs
+    label: Epochs
+    help: How many times the model studies every training frame. More can help, but takes longer.
+    type: int
+    min: 1
+    max: 1000
+    step: 1
+    default: 50
+    advanced: false
+    legacyKey: epochs
+    families: [ultralytics.detect]
+  - id: batchSize
+    label: Batch size
+    help: How many frames it studies at once. Lower it if training runs out of GPU memory.
+    type: int
+    min: 1
+    max: 256
+    step: 1
+    default: 16
+    advanced: false
+    legacyKey: batchSize
+    families: [ultralytics.detect]
+  - id: imageSize
+    label: Image size
+    help: Frames are resized to this width before training. Larger finds small objects better but is slower.
+    type: int
+    min: 32
+    max: 2048
+    step: 32
+    default: 640
+    advanced: false
+    legacyKey: imgsz
+    families: [ultralytics.detect]
+  - id: learningRate
+    label: Learning rate
+    help: How big each learning step is. Automatic picks a good value for your dataset.
+    type: autoFloat
+    min: 0.0001
+    max: 0.1
+    default: auto
+    advanced: true
+    families: [ultralytics.detect]
+  - id: augmentation
+    label: Augmentation
+    help: Small random changes to frames (colour, flips, zoom) so the model copes with new footage.
+    type: choice
+    choices:
+      - {id: "off", label: "Off"}
+      - {id: light, label: Light}
+      - {id: standard, label: Standard}
+      - {id: strong, label: Strong}
+    default: standard
+    advanced: true
+    families: [ultralytics.detect]
+  - id: patience
+    label: Early stopping
+    help: Stops when accuracy has not improved for this many epochs, so a run does not waste time. 0 turns it off.
+    type: int
+    min: 0
+    max: 300
+    step: 1
+    default: null
+    advanced: true
+    families: [ultralytics.detect]
+
+# 'values' are neutral parameter values. 'overrides' (per family) replace some of them for one family.
+# 'relativeTime' is the run time compared with Balanced. Exactly one preset is the default.
+presets:
+  - id: fast
+    label: Fast
+    help: A quick first try, to see whether the data works.
+    relativeTime: 0.4
+    values: {epochs: 20, batchSize: 16, imageSize: 640, learningRate: auto, augmentation: light, patience: 10}
+    overrides: {}
+  - id: balanced
+    label: Balanced
+    help: A good result for most datasets. Today's default length.
+    relativeTime: 1
+    default: true
+    values: {epochs: 50, batchSize: 16, imageSize: 640, learningRate: auto, augmentation: standard, patience: 20}
+    overrides: {}
+  - id: best
+    label: Best
+    help: The most thorough run, for a model you will use; stops early when it stops improving.
+    relativeTime: 3
+    values: {epochs: 150, batchSize: 16, imageSize: 640, learningRate: auto, augmentation: strong, patience: 40}
+    overrides: {}
+
+# One entry per per-epoch number. 'quantity' pairs a training loss with its validation loss. 'bands'
+# (good, fair) turn a score into the words Good, Fair and Needs work on a tile.
+metrics:
+  - id: trainBoxLoss
+    label: Training
+    help: How wrong the box positions still are on the training frames. Lower is better.
+    unit: loss
+    better: lower
+    split: train
+    quantity: box
+    families: [ultralytics.detect]
+  - id: valBoxLoss
+    label: Validation
+    help: How wrong the box positions are on frames the model does not train on. Lower is better.
+    unit: loss
+    better: lower
+    split: val
+    quantity: box
+    families: [ultralytics.detect]
+  - id: trainClsLoss
+    label: Training
+    help: How often the class name is still wrong on the training frames. Lower is better.
+    unit: loss
+    better: lower
+    split: train
+    quantity: cls
+    families: [ultralytics.detect]
+  - id: valClsLoss
+    label: Validation
+    help: How often the class name is wrong on frames the model does not train on. Lower is better.
+    unit: loss
+    better: lower
+    split: val
+    quantity: cls
+    families: [ultralytics.detect]
+  - id: precision
+    label: Precision
+    help: Of the objects it reports, how many are real.
+    unit: ratio
+    better: higher
+    bands: {good: 0.8, fair: 0.6}
+    families: [ultralytics.detect]
+  - id: recall
+    label: Recall
+    help: Of the real objects, how many it finds.
+    unit: ratio
+    better: higher
+    bands: {good: 0.8, fair: 0.6}
+    families: [ultralytics.detect]
+  - id: map50
+    label: mAP50
+    help: Overall accuracy when a box only roughly needs to match.
+    unit: ratio
+    better: higher
+    bands: {good: 0.8, fair: 0.6}
+    families: [ultralytics.detect]
+  - id: map5095
+    label: mAP50-95
+    help: Overall accuracy when boxes must match tightly; the strictest score.
+    unit: ratio
+    better: higher
+    bands: {good: 0.6, fair: 0.4}
+    families: [ultralytics.detect]
+
+# The metric that picks the best epoch.
+best: map5095
+
+# 'y' is 'auto' or [min, max]. A chart has 'metrics', or 'views' (named sets of metrics behind a switch).
+# 'overfitting' calls out validation loss rising while training loss falls.
+charts:
+  - id: loss
+    title: Loss
+    help: How wrong the model still is. Both lines should fall and level off.
+    y: auto
+    overfitting: true
+    views:
+      - {id: box, label: Box position, metrics: [trainBoxLoss, valBoxLoss]}
+      - {id: cls, label: Class name, metrics: [trainClsLoss, valClsLoss]}
+  - id: precisionRecall
+    title: Precision and recall
+    help: How many of its reports are real (precision) and how many real objects it finds (recall). Both should climb toward 1 and settle.
+    y: [0, 1]
+    metrics: [precision, recall]
+  - id: accuracy
+    title: Accuracy (mAP)
+    help: Overall accuracy after each epoch. Higher is better, and mAP50-95 is always the lower, stricter line.
+    y: [0, 1]
+    metrics: [map50, map5095]
+
+# The score tiles, from the best epoch (or the latest while a run trains).
+tiles: [map50, map5095, precision, recall]
+
+# The typed result documents a run may leave under {run_id}/results/. 'sample-predictions' is reserved.
+documents:
+  - id: metrics-series
+    title: Training history
+    help: Every metric after every epoch.
+  - id: confusion-matrix
+    title: Confusion matrix
+    help: For each real class, how often the model called it each class. Rows are the true class, columns what the model said; "background" holds missed objects and false alarms.

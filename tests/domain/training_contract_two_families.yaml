@@ -1,0 +1,54 @@
+# A test contract with a second, fictional family (example.classify): one extra choice parameter and one
+# extra metric, beside a shared parameter and metric.
+version: 1
+families:
+  - {id: ultralytics.detect, label: Detection, help: Finds objects.}
+  - {id: example.classify, label: Classification, help: Names what is in a frame.}
+parameters:
+  - id: epochs
+    label: Epochs
+    help: How long to train.
+    type: int
+    min: 1
+    max: 100
+    step: 1
+    default: 10
+    families: [ultralytics.detect, example.classify]
+  - id: mosaic
+    label: Mosaic
+    help: Detection only.
+    type: choice
+    choices: [{id: "off", label: "Off"}, {id: "on", label: "On"}]
+    default: "on"
+    advanced: true
+    families: [ultralytics.detect]
+  - id: backbone
+    label: Backbone
+    help: Classification only.
+    type: choice
+    choices: [{id: small, label: Small}, {id: large, label: Large}]
+    default: small
+    families: [example.classify]
+presets:
+  - id: quick
+    label: Quick
+    help: Quick.
+    relativeTime: 0.5
+    values: {epochs: 5, mosaic: "off", backbone: small}
+    overrides: {example.classify: {epochs: 8}}
+  - id: normal
+    label: Normal
+    help: Normal.
+    relativeTime: 1
+    default: true
+    values: {epochs: 10, mosaic: "on", backbone: large}
+metrics:
+  - {id: loss, label: Loss, help: Lower is better., unit: loss, better: lower, families: [ultralytics.detect, example.classify]}
+  - {id: top1, label: Top-1, help: Share right., unit: ratio, better: higher, bands: {good: 0.9, fair: 0.7}, families: [example.classify]}
+best: loss
+charts:
+  - {id: loss, title: Loss, help: Falls., y: auto, metrics: [loss]}
+  - {id: top1, title: Top-1, help: Climbs., y: [0, 1], metrics: [top1]}
+tiles: [top1]
+documents:
+  - {id: metrics-series, title: History, help: Every epoch.}
