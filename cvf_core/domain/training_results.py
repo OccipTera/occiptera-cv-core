@@ -27,9 +27,17 @@ CONFUSION_MATRIX = "confusion-matrix"
 # Written beside the contract's metric ids so readers that only know the old chart keep working.
 LEGACY_BOX_LOSS = "boxLoss"
 
+# Numbers are accepted only below this magnitude: math.isfinite(10**400) raises OverflowError, and an
+# int this large cannot be held exactly as a float anyway.
+_MAX_EXACT = 2 ** 53
+
 
 def _finite(value: Any) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    if isinstance(value, int):
+        return abs(value) < _MAX_EXACT
+    return math.isfinite(value) and abs(value) < _MAX_EXACT
 
 
 def epoch_point(epoch: int, values: dict[str, Any]) -> dict[str, Any]:
@@ -119,8 +127,11 @@ def _parse_series(contract: TrainingContract, doc: dict[str, Any]) -> dict[str, 
     if not isinstance(final, dict) or any(k not in allowed or not _finite(v) for k, v in final.items()):
         return None
     best = doc.get("bestEpoch")
-    if best is not None and (isinstance(best, bool) or not isinstance(best, int) or best < 1):
-        return None
+    if best is not None:
+        if isinstance(best, bool) or not isinstance(best, int) or best < 1:
+            return None
+        if best not in {point["epoch"] for point in epochs}:
+            return None
     return {"type": METRICS_SERIES, "version": DOCUMENT_VERSION, "epochs": epochs, "final": dict(final), "bestEpoch": best}
 
 
@@ -137,7 +148,7 @@ def _parse_matrix(doc: dict[str, Any]) -> dict[str, Any] | None:
     for row in matrix:
         if not isinstance(row, list) or len(row) != size:
             return None
-        if any(isinstance(c, bool) or not isinstance(c, int) or c < 0 for c in row):
+        if any(isinstance(c, bool) or not isinstance(c, int) or c < 0 or c >= _MAX_EXACT for c in row):
             return None
     return {"type": CONFUSION_MATRIX, "version": DOCUMENT_VERSION, "classes": list(classes), "matrix": [list(r) for r in matrix]}
 
@@ -146,9 +157,10 @@ def parse_result_document(contract: TrainingContract, doc_type: str, raw: bytes)
     """The document ``raw`` holds, rebuilt from its known fields, or None if it must be ignored.
 
     None for: a type the contract does not list, more than 2 MB, not UTF-8 JSON, the wrong ``type`` or
-    ``version``, a number that is not finite, an epoch point keyed by anything but a contract metric id,
-    more than 1000 points, a matrix that is not square, is over 101 by 101 or holds a negative or
-    non-integer cell, or a class name that is empty or over 100 characters.
+    ``version``, a number that is not finite or too large to hold exactly, an epoch point keyed by
+    anything but a contract metric id, more than 1000 points, a ``bestEpoch`` that is not one of the
+    returned epochs, a matrix that is not square, is over 101 by 101 or holds a negative or oversized
+    cell, or a class name that is empty or over 100 characters.
     """
     if contract.document_type(doc_type) is None or not isinstance(raw, (bytes, bytearray)):
         return None

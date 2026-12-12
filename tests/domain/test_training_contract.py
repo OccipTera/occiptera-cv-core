@@ -136,6 +136,15 @@ def test_validate_refuses_wrong_types_and_ranges(contract, values):
         validate_parameters(contract, DETECT, values)
 
 
+def test_validate_refuses_oversized_numbers_without_raising(contract):
+    with pytest.raises(ValueError, match="learningRate"):
+        validate_parameters(contract, DETECT, {"learningRate": 10 ** 400})
+    with pytest.raises(ValueError, match="learningRate"):
+        validate_parameters(contract, DETECT, {"learningRate": 1e300})
+    with pytest.raises(ValueError, match="epochs"):
+        validate_parameters(contract, DETECT, {"epochs": 10 ** 400})
+
+
 def _edit(old, new, count=1):
     assert old in TWO
     return TWO.replace(old, new, count)

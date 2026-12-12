@@ -131,6 +131,32 @@ def test_parse_rejects_unlisted_type_and_hundred_character_names_pass():
     assert parse_result_document(CONTRACT, "confusion-matrix", _raw(ok)) == ok
 
 
+def test_oversized_int_numbers_are_rejected_not_raised():
+    huge = ("1" + "0" * 399).encode()  # 10**400: math.isfinite on it raises OverflowError
+    point = b'{"type":"metrics-series","version":1,"epochs":[{"epoch":1,"map50":' + huge + b'}],"final":{}}'
+    assert parse_result_document(CONTRACT, "metrics-series", point) is None
+    final = b'{"type":"metrics-series","version":1,"epochs":[{"epoch":1,"map50":0.5}],"final":{"map50":' + huge + b"}}"
+    assert parse_result_document(CONTRACT, "metrics-series", final) is None
+    matrix = b'{"type":"confusion-matrix","version":1,"classes":["a","b"],"matrix":[[1,' + huge + b"],[3,4]]}"
+    assert parse_result_document(CONTRACT, "confusion-matrix", matrix) is None
+
+
+def test_matrix_cell_at_the_exact_int_limit():
+    limit = 2 ** 53
+    ok = confusion_matrix_document(["a", "b"], [[1, limit - 1], [3, 4]])
+    assert parse_result_document(CONTRACT, "confusion-matrix", _raw(ok)) == ok
+    over = confusion_matrix_document(["a", "b"], [[1, limit], [3, 4]])
+    assert parse_result_document(CONTRACT, "confusion-matrix", _raw(over)) is None
+
+
+def test_best_epoch_must_be_a_returned_epoch():
+    assert parse_result_document(CONTRACT, "metrics-series", _raw(_series(3))) is None  # bestEpoch 7, epochs 1..3
+    ok = _mutate(_series(3), lambda d: d.update(bestEpoch=2))
+    assert parse_result_document(CONTRACT, "metrics-series", ok) is not None
+    empty = _raw({**_series(3), "epochs": [], "bestEpoch": 1})
+    assert parse_result_document(CONTRACT, "metrics-series", empty) is None
+
+
 def test_deeply_nested_json_is_ignored():
     assert parse_result_document(CONTRACT, "metrics-series", b"[" * 100000 + b"]" * 100000) is None
 

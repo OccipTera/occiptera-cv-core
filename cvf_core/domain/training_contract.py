@@ -218,8 +218,17 @@ def _chart_json(c: Chart) -> dict[str, Any]:
 # Value checks (shared by the loader and validate_parameters)
 # ---------------------------------------------------------------------------------------------
 
+# Numbers are accepted only below this magnitude: math.isfinite(10**400) raises OverflowError, and an
+# int this large cannot be held exactly as a float anyway.
+_MAX_EXACT = 2 ** 53
+
+
 def _is_number(value: Any) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    if isinstance(value, int):
+        return abs(value) < _MAX_EXACT
+    return math.isfinite(value) and abs(value) < _MAX_EXACT
 
 
 def _check_value(p: Parameter, value: Any) -> Any:
