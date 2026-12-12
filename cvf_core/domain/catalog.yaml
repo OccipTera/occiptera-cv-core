@@ -34,13 +34,19 @@ tracking_models:
 training_models:
   - id: yolo26n
     name: yolo26n
+    family: ultralytics.detect
   - id: yolo26s
     name: yolo26s
+    family: ultralytics.detect
   - id: yolo26m
     name: yolo26m
+    family: ultralytics.detect
   - id: yolov8n
     name: yolov8n
+    family: ultralytics.detect
   - id: yolov8s
     name: yolov8s
+    family: ultralytics.detect
   - id: yolov8m
     name: yolov8m
+    family: ultralytics.detect

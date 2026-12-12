@@ -117,6 +117,21 @@ def training_key(run_id: str, rel_path: str) -> str:
     return f"{run_id}/{rel}"
 
 
+def training_results_key(run_id: str, document_type: str) -> str:
+    """Container-relative key for a run's result document (``{run_id}/results/{document_type}.json``).
+
+    ``document_type`` must be one the training contract lists; the key is built from the run id and that
+    type only, never from anything a worker reports.
+    """
+    from cvf_core.domain.training_contract import load_training_contract
+
+    if load_training_contract().document_type(document_type) is None:
+        raise ValueError(f"unknown training result document type {document_type!r}")
+    if not run_id or "/" in run_id or "\\" in run_id or run_id in (".", ".."):
+        raise ValueError("a run id is one path segment")
+    return f"{run_id}/results/{document_type}.json"
+
+
 def normalize_video_id(path_or_url: str) -> str:
     """Reduce a stored video reference to its bare filename (the video_id).
 
@@ -152,5 +167,6 @@ __all__ = [
     "dataset_key",
     "training_prefix",
     "training_key",
+    "training_results_key",
     "normalize_video_id",
 ]
