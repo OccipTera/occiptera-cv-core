@@ -197,7 +197,7 @@ charts:
 # The score tiles, from the best epoch (or the latest while a run trains).
 tiles: [map50, map5095, precision, recall]
 
-# The typed result documents a run may leave under {run_id}/results/. 'sample-predictions' is reserved.
+# The typed result documents a run may leave under {run_id}/results/.
 documents:
   - id: metrics-series
     title: Training history
@@ -205,3 +205,6 @@ documents:
   - id: confusion-matrix
     title: Confusion matrix
     help: For each real class, how often the model called it each class. Rows are the true class, columns what the model said; "background" holds missed objects and false alarms. It counts every guess the model made, even very unsure ones (down to 0.1% confidence), so it shows many more false alarms than the Precision score, which is measured where the model does best.
+  - id: sample-predictions
+    title: Sample predictions
+    help: Frames the model did not train on, with the boxes it is at least 25% sure of.

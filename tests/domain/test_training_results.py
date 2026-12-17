@@ -2,18 +2,20 @@ import json
 
 import pytest
 
-from cvf_core.blob.keys import training_results_key
+from cvf_core.blob.keys import training_prediction_key, training_results_key
 from cvf_core.domain.catalog import load_catalog
 from cvf_core.domain.training_contract import load_training_contract
 from cvf_core.domain.training_results import (
     LIVE_POINTS,
     MAX_DOCUMENT_BYTES,
     MAX_EPOCH_POINTS,
+    MAX_PREDICTIONS,
     confusion_matrix_document,
     downsample,
     epoch_point,
     metrics_series_document,
     parse_result_document,
+    sample_predictions_document,
 )
 
 CONTRACT = load_training_contract()
@@ -83,9 +85,37 @@ def test_extra_fields_are_dropped():
     assert "note" not in parse_result_document(CONTRACT, "confusion-matrix", _raw(doc))
 
 
+def test_predictions_roundtrip_and_order():
+    one = sample_predictions_document([3])
+    assert parse_result_document(CONTRACT, "sample-predictions", _raw(one)) == one
+    six = sample_predictions_document(list(range(1, MAX_PREDICTIONS + 1)))
+    assert [item["index"] for item in six["items"]] == list(range(1, MAX_PREDICTIONS + 1))
+    assert parse_result_document(CONTRACT, "sample-predictions", _raw(six)) == six
+    ordered = sample_predictions_document([6, 2, 4])
+    assert [item["index"] for item in ordered["items"]] == [6, 2, 4]
+    assert parse_result_document(CONTRACT, "sample-predictions", _raw(ordered)) == ordered
+
+
+def test_predictions_extra_fields_are_dropped():
+    doc = {**sample_predictions_document([1]), "note": "x" * 10}
+    assert parse_result_document(CONTRACT, "sample-predictions", _raw(doc)) == sample_predictions_document([1])
+    item = {"index": 1, "file": "1.jpg", "extra": 1}
+    assert parse_result_document(CONTRACT, "sample-predictions", _raw(_predictions([item]))) == sample_predictions_document([1])
+
+
+def test_builder_refuses_what_the_parser_refuses():
+    for bad in ([], [1] * (MAX_PREDICTIONS + 1), [1, 1], [0], [7], [-1], [True], [1.0], ["1"], [None]):
+        with pytest.raises(ValueError):
+            sample_predictions_document(bad)
+
+
 def _mutate(doc, fn):
     fn(doc)
     return _raw(doc)
+
+
+def _predictions(items):
+    return {"type": "sample-predictions", "version": 1, "items": items}
 
 
 def _bad_cases():
@@ -115,18 +145,29 @@ def _bad_cases():
     yield "matrix", "long name", _mutate(dict(matrix), lambda d: d.update(classes=["a", "x" * 101]))
     yield "matrix", "name type", _mutate(dict(matrix), lambda d: d.update(classes=["a", 5]))
     yield "matrix", "empty", _mutate(dict(matrix), lambda d: d.update(classes=[], matrix=[]))
+    yield "predictions", "no items", _raw({"type": "sample-predictions", "version": 1, "items": []})
+    yield "predictions", "seven items", _raw(_predictions([{"index": i, "file": f"{i}.jpg"} for i in range(1, 8)]))
+    yield "predictions", "repeat index", _raw(_predictions([{"index": 1, "file": "1.jpg"}, {"index": 1, "file": "1.jpg"}]))
+    yield "predictions", "index 0", _raw(_predictions([{"index": 0, "file": "0.jpg"}]))
+    yield "predictions", "index 7", _raw(_predictions([{"index": 7, "file": "7.jpg"}]))
+    yield "predictions", "bool index", _raw(_predictions([{"index": True, "file": "1.jpg"}]))
+    yield "predictions", "float index", _raw(_predictions([{"index": 1.0, "file": "1.jpg"}]))
+    yield "predictions", "file mismatch", _raw(_predictions([{"index": 1, "file": "2.jpg"}]))
+    yield "predictions", "missing file", _raw(_predictions([{"index": 1}]))
+    yield "predictions", "non-object item", _raw(_predictions([1]))
+    yield "predictions", "items not a list", _raw({"type": "sample-predictions", "version": 1, "items": {"index": 1}})
 
 
 @pytest.mark.parametrize(("kind", "case", "raw"), list(_bad_cases()), ids=lambda v: v if isinstance(v, str) and len(v) < 20 else "")
 def test_parse_rejects(kind, case, raw):
-    doc_type = "metrics-series" if kind == "series" else "confusion-matrix"
+    doc_type = {"series": "metrics-series", "matrix": "confusion-matrix", "predictions": "sample-predictions"}[kind]
     if case == "wrong type":
         doc_type = "metrics-series"
     assert parse_result_document(CONTRACT, doc_type, raw) is None
 
 
 def test_parse_rejects_unlisted_type_and_hundred_character_names_pass():
-    assert parse_result_document(CONTRACT, "sample-predictions", b"{}") is None
+    assert parse_result_document(CONTRACT, "class-metrics", b"{}") is None
     ok = confusion_matrix_document(["x" * 100], [[1]])
     assert parse_result_document(CONTRACT, "confusion-matrix", _raw(ok)) == ok
 
@@ -164,12 +205,24 @@ def test_deeply_nested_json_is_ignored():
 def test_results_key():
     assert training_results_key("run1", "metrics-series") == "run1/results/metrics-series.json"
     assert training_results_key("run1", "confusion-matrix") == "run1/results/confusion-matrix.json"
-    for bad in ("sample-predictions", "../x", ""):
+    assert training_results_key("run1", "sample-predictions") == "run1/results/sample-predictions.json"
+    for bad in ("class-metrics", "../x", ""):
         with pytest.raises(ValueError):
             training_results_key("run1", bad)
     for run in ("", "a/b", "..", "a\\b"):
         with pytest.raises(ValueError):
             training_results_key(run, "metrics-series")
+
+
+def test_prediction_key():
+    assert training_prediction_key("run1", 1) == "run1/results/predictions/1.jpg"
+    assert training_prediction_key("run1", MAX_PREDICTIONS) == f"run1/results/predictions/{MAX_PREDICTIONS}.jpg"
+    for run in ("", "a/b", "..", "a\\b"):
+        with pytest.raises(ValueError):
+            training_prediction_key(run, 1)
+    for index in (0, 7, -1, True, 1.0, "1"):
+        with pytest.raises(ValueError):
+            training_prediction_key("run1", index)
 
 
 def test_catalog_models_have_families():

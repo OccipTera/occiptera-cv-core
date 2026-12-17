@@ -1,5 +1,5 @@
-"""Training result documents: the per-epoch series and the confusion matrix a run leaves under
-``{run_id}/results/``.
+"""Training result documents: the per-epoch series, the confusion matrix and the sample predictions a
+run leaves under ``{run_id}/results/``.
 
 Every document is ``{"type", "version": 1, ...}``. The worker builds them with the functions here;
 the worker and the API read them back with ``parse_result_document``, which treats the bytes as
@@ -23,6 +23,9 @@ DOCUMENT_VERSION = 1
 
 METRICS_SERIES = "metrics-series"
 CONFUSION_MATRIX = "confusion-matrix"
+SAMPLE_PREDICTIONS = "sample-predictions"
+MAX_PREDICTIONS = 6
+MAX_PREDICTION_BYTES = 250 * 1024
 
 # Written beside the contract's metric ids so readers that only know the old chart keep working.
 LEGACY_BOX_LOSS = "boxLoss"
@@ -101,6 +104,28 @@ def confusion_matrix_document(classes: list[str], matrix: list[list[int]]) -> di
     }
 
 
+def sample_predictions_document(indexes: list[int]) -> dict[str, Any]:
+    """The sample predictions: one item per index, in the order given.
+
+    ``indexes`` holds 1 to ``MAX_PREDICTIONS`` whole numbers in 1..``MAX_PREDICTIONS``, each used once;
+    anything else raises ValueError, as does anything the parser would refuse.
+    """
+    if not isinstance(indexes, list) or not 1 <= len(indexes) <= MAX_PREDICTIONS:
+        raise ValueError(f"sample predictions hold 1 to {MAX_PREDICTIONS} indexes")
+    seen: set[int] = set()
+    for index in indexes:
+        if isinstance(index, bool) or not isinstance(index, int) or not 1 <= index <= MAX_PREDICTIONS:
+            raise ValueError(f"an index is a whole number from 1 to {MAX_PREDICTIONS}")
+        if index in seen:
+            raise ValueError(f"an index is used more than once: {index}")
+        seen.add(index)
+    return {
+        "type": SAMPLE_PREDICTIONS,
+        "version": DOCUMENT_VERSION,
+        "items": [{"index": index, "file": f"{index}.jpg"} for index in indexes],
+    }
+
+
 def _reject_constant(_name: str) -> Any:
     raise ValueError("not a finite number")
 
@@ -153,6 +178,27 @@ def _parse_matrix(doc: dict[str, Any]) -> dict[str, Any] | None:
     return {"type": CONFUSION_MATRIX, "version": DOCUMENT_VERSION, "classes": list(classes), "matrix": [list(r) for r in matrix]}
 
 
+def _parse_predictions(doc: dict[str, Any]) -> dict[str, Any] | None:
+    raw = doc.get("items")
+    if not isinstance(raw, list) or not 1 <= len(raw) <= MAX_PREDICTIONS:
+        return None
+    items: list[dict[str, Any]] = []
+    seen: set[int] = set()
+    for item in raw:
+        if not isinstance(item, dict):
+            return None
+        index = item.get("index")
+        if isinstance(index, bool) or not isinstance(index, int) or not 1 <= index <= MAX_PREDICTIONS:
+            return None
+        if index in seen:
+            return None
+        seen.add(index)
+        if item.get("file") != f"{index}.jpg":
+            return None
+        items.append({"index": index, "file": f"{index}.jpg"})
+    return {"type": SAMPLE_PREDICTIONS, "version": DOCUMENT_VERSION, "items": items}
+
+
 def parse_result_document(contract: TrainingContract, doc_type: str, raw: bytes) -> dict[str, Any] | None:
     """The document ``raw`` holds, rebuilt from its known fields, or None if it must be ignored.
 
@@ -160,7 +206,9 @@ def parse_result_document(contract: TrainingContract, doc_type: str, raw: bytes)
     ``version``, a number that is not finite or too large to hold exactly, an epoch point keyed by
     anything but a contract metric id, more than 1000 points, a ``bestEpoch`` that is not one of the
     returned epochs, a matrix that is not square, is over 101 by 101 or holds a negative or oversized
-    cell, or a class name that is empty or over 100 characters.
+    cell, a class name that is empty or over 100 characters, or sample predictions whose ``items`` are
+    not 1 to ``MAX_PREDICTIONS`` objects each holding a unique ``index`` in 1..``MAX_PREDICTIONS`` and
+    a ``file`` named for it.
     """
     if contract.document_type(doc_type) is None or not isinstance(raw, (bytes, bytearray)):
         return None
@@ -178,4 +226,6 @@ def parse_result_document(contract: TrainingContract, doc_type: str, raw: bytes)
         return _parse_series(contract, doc)
     if doc_type == CONFUSION_MATRIX:
         return _parse_matrix(doc)
+    if doc_type == SAMPLE_PREDICTIONS:
+        return _parse_predictions(doc)
     return None
