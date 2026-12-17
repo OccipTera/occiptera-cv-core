@@ -39,7 +39,7 @@ def test_shipped_contract_is_consistent(contract):
         assert names and set(names) <= metric_ids
     assert set(contract.tiles) <= metric_ids and contract.best in metric_ids
     assert contract.default_preset.id == "balanced"
-    assert contract.document_type_ids == ("metrics-series", "confusion-matrix")
+    assert contract.document_type_ids == ("metrics-series", "confusion-matrix", "sample-predictions")
     legacy = {p.id: p.legacy_key for p in contract.parameters if p.legacy_key}
     assert legacy == {"epochs": "epochs", "batchSize": "batchSize", "imageSize": "imgsz"}
 

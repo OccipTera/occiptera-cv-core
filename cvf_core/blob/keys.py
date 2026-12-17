@@ -19,6 +19,7 @@ The key scheme (job-anchored):
     {job_id}/annotations.xml
     {run_id}/input/...                          # prepared training dataset
     {run_id}/models/best.pt
+    {run_id}/results/predictions/{index}.jpg    # sample prediction images
 
 Videos are anchored to their job: the blob key is ``{job_id}/{guid}``
 where ``guid`` is a random filename (the ``videos``-table RowKey and the job's
@@ -132,6 +133,21 @@ def training_results_key(run_id: str, document_type: str) -> str:
     return f"{run_id}/results/{document_type}.json"
 
 
+def training_prediction_key(run_id: str, index: int) -> str:
+    """Container-relative key for one sample prediction image (``{run_id}/results/predictions/{index}.jpg``).
+
+    ``index`` is the 1-based frame number from the sample-predictions document (1..``MAX_PREDICTIONS``);
+    the key is built from the run id and that index only, never from anything a worker reports.
+    """
+    from cvf_core.domain.training_results import MAX_PREDICTIONS
+
+    if not run_id or "/" in run_id or "\\" in run_id or run_id in (".", ".."):
+        raise ValueError("a run id is one path segment")
+    if isinstance(index, bool) or not isinstance(index, int) or not 1 <= index <= MAX_PREDICTIONS:
+        raise ValueError(f"an index is a whole number from 1 to {MAX_PREDICTIONS}")
+    return f"{run_id}/results/predictions/{index}.jpg"
+
+
 def normalize_video_id(path_or_url: str) -> str:
     """Reduce a stored video reference to its bare filename (the video_id).
 
@@ -168,5 +184,6 @@ __all__ = [
     "training_prefix",
     "training_key",
     "training_results_key",
+    "training_prediction_key",
     "normalize_video_id",
 ]
