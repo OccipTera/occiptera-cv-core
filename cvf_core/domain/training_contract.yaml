@@ -7,12 +7,48 @@
 #
 # To add a model family: add it under 'families', list it in the 'families' of each parameter and metric it
 # supports, and add anything new (a parameter, a metric, a chart, a tile, a document) with its plain text.
+# A family names its task (one of 'tasks'), the dataset layout it trains on (a dataset view core can build),
+# the runner that trains it (a runner id the training worker registers) and where its base weights come
+# from ('framework': the library fetches them; 'catalog': every catalogue model of the family pins a file).
+# 'best' and 'tiles' are optional per family and replace the global ones below; a tile is a metric id or
+# {metric, label} (the label replaces the metric's own on that tile). 'licence' and 'tier' are not set yet.
 version: 1
+
+# The kinds of model, in the order the model picker shows them. Closed: a new kind needs code.
+tasks:
+  - id: detect
+    label: Object detection
+    help: Finds and boxes the objects you labelled.
+  - id: segment
+    label: Instance segmentation
+    help: Finds each object you labelled and outlines its exact shape.
 
 families:
   - id: ultralytics.detect
     label: Object detection (YOLO)
     help: Finds and boxes objects of the classes you labelled, in every frame.
+    task: detect
+    layout: yolo-boxes
+    runner: ultralytics
+    weights: framework
+    licence: null
+    tier: null
+  - id: ultralytics.segment
+    label: Instance segmentation (YOLO)
+    help: Finds each object of the classes you labelled and outlines its exact shape, in every frame.
+    task: segment
+    layout: yolo-polygons
+    runner: ultralytics
+    weights: framework
+    licence: null
+    tier: null
+    best: maskMap5095
+    tiles:
+      - maskMap5095
+      - maskMap50
+      - {metric: map5095, label: Box mAP50-95}
+      - precision
+      - recall
 
 # 'default' is what the framework does when the value is left out (null: its own choice). Parameters marked
 # 'advanced' are shown in a closed Advanced section. 'legacyKey' is the key older workers read.
@@ -27,7 +63,7 @@ parameters:
     default: 50
     advanced: false
     legacyKey: epochs
-    families: [ultralytics.detect]
+    families: [ultralytics.detect, ultralytics.segment]
   - id: batchSize
     label: Batch size
     help: How many frames it studies at once. Lower it if training runs out of GPU memory.
@@ -38,7 +74,7 @@ parameters:
     default: 16
     advanced: false
     legacyKey: batchSize
-    families: [ultralytics.detect]
+    families: [ultralytics.detect, ultralytics.segment]
   - id: imageSize
     label: Image size
     help: Frames are resized to this width before training. Larger finds small objects better but is slower.
@@ -49,7 +85,7 @@ parameters:
     default: 640
     advanced: false
     legacyKey: imgsz
-    families: [ultralytics.detect]
+    families: [ultralytics.detect, ultralytics.segment]
   - id: learningRate
     label: Learning rate
     help: How big each learning step is. Automatic picks a good value for your dataset.
@@ -58,7 +94,7 @@ parameters:
     max: 0.1
     default: auto
     advanced: true
-    families: [ultralytics.detect]
+    families: [ultralytics.detect, ultralytics.segment]
   - id: augmentation
     label: Augmentation
     help: Small random changes to frames (colour, flips, zoom) so the model copes with new footage.
@@ -70,7 +106,7 @@ parameters:
       - {id: strong, label: Strong}
     default: standard
     advanced: true
-    families: [ultralytics.detect]
+    families: [ultralytics.detect, ultralytics.segment]
   - id: patience
     label: Early stopping
     help: Stops when accuracy has not improved for this many epochs, so a run does not waste time. 0 turns it off.
@@ -80,7 +116,7 @@ parameters:
     step: 1
     default: null
     advanced: true
-    families: [ultralytics.detect]
+    families: [ultralytics.detect, ultralytics.segment]
 
 # 'values' are neutral parameter values. 'overrides' (per family) replace some of them for one family.
 # 'relativeTime' is the run time compared with Balanced. Exactly one preset is the default.
@@ -90,20 +126,23 @@ presets:
     help: A quick first try, to see whether the data works.
     relativeTime: 0.4
     values: {epochs: 20, batchSize: 16, imageSize: 640, learningRate: auto, augmentation: light, patience: 10}
-    overrides: {}
+    overrides:
+      ultralytics.segment: {batchSize: 8}
   - id: balanced
     label: Balanced
     help: A good result for most datasets. Today's default length.
     relativeTime: 1
     default: true
     values: {epochs: 50, batchSize: 16, imageSize: 640, learningRate: auto, augmentation: standard, patience: 20}
-    overrides: {}
+    overrides:
+      ultralytics.segment: {batchSize: 8}
   - id: best
     label: Best
     help: The most thorough run, for a model you will use; stops early when it stops improving.
     relativeTime: 3
     values: {epochs: 150, batchSize: 16, imageSize: 640, learningRate: auto, augmentation: strong, patience: 40}
-    overrides: {}
+    overrides:
+      ultralytics.segment: {batchSize: 8}
 
 # One entry per per-epoch number. 'quantity' pairs a training loss with its validation loss. 'bands'
 # (good, fair) turn a score into the words Good, Fair and Needs work on a tile.
@@ -115,7 +154,7 @@ metrics:
     better: lower
     split: train
     quantity: box
-    families: [ultralytics.detect]
+    families: [ultralytics.detect, ultralytics.segment]
   - id: valBoxLoss
     label: Validation
     help: How wrong the box positions are on frames the model does not train on. Lower is better.
@@ -123,7 +162,7 @@ metrics:
     better: lower
     split: val
     quantity: box
-    families: [ultralytics.detect]
+    families: [ultralytics.detect, ultralytics.segment]
   - id: trainClsLoss
     label: Training
     help: How often the class name is still wrong on the training frames. Lower is better.
@@ -131,7 +170,7 @@ metrics:
     better: lower
     split: train
     quantity: cls
-    families: [ultralytics.detect]
+    families: [ultralytics.detect, ultralytics.segment]
   - id: valClsLoss
     label: Validation
     help: How often the class name is wrong on frames the model does not train on. Lower is better.
@@ -139,37 +178,81 @@ metrics:
     better: lower
     split: val
     quantity: cls
-    families: [ultralytics.detect]
+    families: [ultralytics.detect, ultralytics.segment]
   - id: precision
     label: Precision
     help: Of the objects it reports, how many are real.
     unit: ratio
     better: higher
     bands: {good: 0.8, fair: 0.6}
-    families: [ultralytics.detect]
+    families: [ultralytics.detect, ultralytics.segment]
   - id: recall
     label: Recall
     help: Of the real objects, how many it finds.
     unit: ratio
     better: higher
     bands: {good: 0.8, fair: 0.6}
-    families: [ultralytics.detect]
+    families: [ultralytics.detect, ultralytics.segment]
   - id: map50
     label: mAP50
     help: Overall accuracy when a box only roughly needs to match.
     unit: ratio
     better: higher
     bands: {good: 0.8, fair: 0.6}
-    families: [ultralytics.detect]
+    families: [ultralytics.detect, ultralytics.segment]
   - id: map5095
     label: mAP50-95
     help: Overall accuracy when boxes must match tightly; the strictest score.
     unit: ratio
     better: higher
     bands: {good: 0.6, fair: 0.4}
-    families: [ultralytics.detect]
+    families: [ultralytics.detect, ultralytics.segment]
+  - id: maskPrecision
+    label: Mask precision
+    help: Of the outlines it reports, how many are real.
+    unit: ratio
+    better: higher
+    bands: {good: 0.8, fair: 0.6}
+    families: [ultralytics.segment]
+  - id: maskRecall
+    label: Mask recall
+    help: Of the real objects, how many it outlines.
+    unit: ratio
+    better: higher
+    bands: {good: 0.8, fair: 0.6}
+    families: [ultralytics.segment]
+  - id: maskMap50
+    label: Mask mAP50
+    help: Overall accuracy when an outline only roughly needs to match.
+    unit: ratio
+    better: higher
+    bands: {good: 0.8, fair: 0.6}
+    families: [ultralytics.segment]
+  - id: maskMap5095
+    label: Mask mAP50-95
+    help: Overall accuracy when outlines must match tightly; the strictest score.
+    unit: ratio
+    better: higher
+    bands: {good: 0.6, fair: 0.4}
+    families: [ultralytics.segment]
+  - id: trainSegLoss
+    label: Training
+    help: How wrong the outline shapes still are on the training frames. Lower is better.
+    unit: loss
+    better: lower
+    split: train
+    quantity: seg
+    families: [ultralytics.segment]
+  - id: valSegLoss
+    label: Validation
+    help: How wrong the outline shapes are on frames the model does not train on. Lower is better.
+    unit: loss
+    better: lower
+    split: val
+    quantity: seg
+    families: [ultralytics.segment]
 
-# The metric that picks the best epoch.
+# The metric that picks the best epoch (a family may name its own).
 best: map5095
 
 # 'y' is 'auto' or [min, max]. A chart has 'metrics', or 'views' (named sets of metrics behind a switch).
@@ -182,6 +265,7 @@ charts:
     overfitting: true
     views:
       - {id: box, label: Box position, metrics: [trainBoxLoss, valBoxLoss]}
+      - {id: mask, label: Mask shape, metrics: [trainSegLoss, valSegLoss], families: [ultralytics.segment]}
       - {id: cls, label: Class name, metrics: [trainClsLoss, valClsLoss]}
   - id: precisionRecall
     title: Precision and recall
@@ -193,6 +277,12 @@ charts:
     help: Overall accuracy after each epoch. Higher is better, and mAP50-95 is always the lower, stricter line.
     y: [0, 1]
     metrics: [map50, map5095]
+  - id: maskAccuracy
+    title: Mask accuracy (mAP)
+    help: Overall accuracy of the outlines after each epoch. Higher is better, and mask mAP50-95 is always the lower, stricter line.
+    y: [0, 1]
+    metrics: [maskMap50, maskMap5095]
+    families: [ultralytics.segment]
 
 # The score tiles, from the best epoch (or the latest while a run trains).
 tiles: [map50, map5095, precision, recall]
@@ -208,3 +298,6 @@ documents:
   - id: sample-predictions
     title: Sample predictions
     help: Frames the model did not train on, with the boxes it is at least 25% sure of.
+  - id: sample-masks
+    title: Sample predictions
+    help: Frames the model did not train on, with the outlines it is at least 25% sure of.

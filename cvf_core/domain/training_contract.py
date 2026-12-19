@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import math
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -22,9 +22,31 @@ TRAINING_CONTRACT_PATH = Path(__file__).with_name("training_contract.yaml")
 DEFAULT_FAMILY = "ultralytics.detect"
 
 _ID = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]{0,63}$")
+_RUNNER_ID = re.compile(r"^[a-z][a-z0-9-]*$")
+# The kinds of model a family may train. Closed: a new one needs code, so it is a change here.
+TASKS = ("detect", "segment", "obb", "classify", "pose")
+WEIGHTS_SOURCES = ("framework", "catalog")
+# The dataset layouts core can build. A local copy until cvf_core.domain.dataset_views lands in this
+# branch; then this tuple is replaced by dataset_views.LAYOUTS.
+KNOWN_LAYOUTS = ("yolo-boxes", "yolo-polygons", "coco-boxes")
 _TYPES = ("int", "float", "choice", "autoFloat")
 _AUTO = "auto"
 _WHERE = "training_contract.yaml"
+
+
+@dataclass(frozen=True)
+class Task:
+    id: str
+    label: str
+    help: str
+
+
+@dataclass(frozen=True)
+class Tile:
+    """A score tile: a metric, with a label of its own when the metric's label would be unclear."""
+
+    metric: str
+    label: str | None = None
 
 
 @dataclass(frozen=True)
@@ -32,6 +54,14 @@ class Family:
     id: str
     label: str
     help: str
+    task: str = "detect"
+    layout: str = "yolo-boxes"
+    runner: str = "ultralytics"
+    weights: str = "framework"  # 'framework' or 'catalog'
+    licence: str | None = None
+    tier: str | None = None
+    best: str | None = None  # replaces the contract's 'best' for this family
+    tiles: tuple[Tile, ...] | None = None  # replaces the contract's 'tiles' for this family
 
 
 @dataclass(frozen=True)
@@ -85,6 +115,7 @@ class ChartView:
     id: str
     label: str
     metrics: tuple[str, ...]
+    families: tuple[str, ...] | None = None  # None: every family
 
 
 @dataclass(frozen=True)
@@ -96,6 +127,7 @@ class Chart:
     metrics: tuple[str, ...] = ()
     views: tuple[ChartView, ...] = ()
     overfitting: bool = False
+    families: tuple[str, ...] | None = None  # None: every family
 
 
 @dataclass(frozen=True)
@@ -108,6 +140,7 @@ class DocumentType:
 @dataclass(frozen=True)
 class TrainingContract:
     version: int
+    tasks: tuple[Task, ...]
     families: tuple[Family, ...]
     parameters: tuple[Parameter, ...]
     presets: tuple[Preset, ...]
@@ -118,7 +151,15 @@ class TrainingContract:
     documents: tuple[DocumentType, ...]
 
     def family(self, family_id: str) -> Family | None:
+        """The family with its task, layout, runner, weights source, tiles and best; None when unknown."""
         return next((f for f in self.families if f.id == family_id), None)
+
+    def task(self, task_id: str) -> Task | None:
+        return next((t for t in self.tasks if t.id == task_id), None)
+
+    def metric_ids_for(self, family_id: str) -> tuple[str, ...]:
+        """The ids of the metrics ``family_id`` records, in contract order."""
+        return tuple(m.id for m in self.metrics_for(family_id))
 
     def parameter(self, parameter_id: str) -> Parameter | None:
         return next((p for p in self.parameters if p.id == parameter_id), None)
@@ -154,7 +195,8 @@ class TrainingContract:
         """The contract as the API serves it (camelCase)."""
         return {
             "version": self.version,
-            "families": [{"id": f.id, "label": f.label, "help": f.help} for f in self.families],
+            "tasks": [{"id": t.id, "label": t.label, "help": t.help} for t in self.tasks],
+            "families": [_family_json(f) for f in self.families],
             "parameters": [_parameter_json(p) for p in self.parameters],
             "presets": [
                 {
@@ -170,6 +212,18 @@ class TrainingContract:
             "tiles": list(self.tiles),
             "documents": [{"id": d.id, "title": d.title, "help": d.help} for d in self.documents],
         }
+
+
+def _family_json(f: Family) -> dict[str, Any]:
+    out: dict[str, Any] = {
+        "id": f.id, "label": f.label, "help": f.help, "task": f.task, "layout": f.layout,
+        "runner": f.runner, "weights": f.weights, "licence": f.licence, "tier": f.tier,
+    }
+    if f.best is not None:
+        out["best"] = f.best
+    if f.tiles is not None:
+        out["tiles"] = [t.metric if t.label is None else {"metric": t.metric, "label": t.label} for t in f.tiles]
+    return out
 
 
 def _parameter_json(p: Parameter) -> dict[str, Any]:
@@ -208,9 +262,18 @@ def _chart_json(c: Chart) -> dict[str, Any]:
         "y": "auto" if c.y is None else list(c.y), "overfitting": c.overfitting,
     }
     if c.views:
-        out["views"] = [{"id": v.id, "label": v.label, "metrics": list(v.metrics)} for v in c.views]
+        out["views"] = [_view_json(v) for v in c.views]
     else:
         out["metrics"] = list(c.metrics)
+    if c.families is not None:
+        out["families"] = list(c.families)
+    return out
+
+
+def _view_json(v: ChartView) -> dict[str, Any]:
+    out: dict[str, Any] = {"id": v.id, "label": v.label, "metrics": list(v.metrics)}
+    if v.families is not None:
+        out["families"] = list(v.families)
     return out
 
 
@@ -465,7 +528,78 @@ def _metric(entry: dict[str, Any], index: int, families: set[str]) -> Metric:
     )
 
 
-def _chart(entry: dict[str, Any], index: int, metrics: dict[str, Metric]) -> Chart:
+def _optional_families(entry: dict[str, Any], where: str, families: set[str]) -> tuple[str, ...] | None:
+    if "families" not in entry:
+        return None
+    return _id_list(entry["families"], f"{where}: 'families'", families, "family")
+
+
+def _task(entry: dict[str, Any], index: int) -> Task:
+    where = f"{_WHERE}: tasks[{index}] ({entry['id']})"
+    if entry["id"] not in TASKS:
+        raise ValueError(f"{where}: unknown task; the tasks are {', '.join(TASKS)}")
+    return Task(entry["id"], _text(entry, "label", where), _text(entry, "help", where))
+
+
+def _tile(raw: Any, where: str, metrics: dict[str, Metric], family: str) -> Tile:
+    if isinstance(raw, str):
+        metric, label = raw, None
+    elif isinstance(raw, dict) and set(raw) == {"metric", "label"} and isinstance(raw["metric"], str):
+        metric, label = raw["metric"], _text(raw, "label", where)
+    else:
+        raise ValueError(f"{where}: a tile is a metric id or {{metric, label}}")
+    _family_metric(metric, where, metrics, family)
+    return Tile(metric, label)
+
+
+def _family_metric(metric: Any, where: str, metrics: dict[str, Metric], family: str) -> None:
+    if not isinstance(metric, str) or metric not in metrics:
+        raise ValueError(f"{where}: unknown metric id {metric!r}")
+    if family not in metrics[metric].families:
+        raise ValueError(f"{where}: metric {metric!r} is not listed by {family}")
+
+
+def _family(entry: dict[str, Any], index: int, tasks: set[str]) -> Family:
+    where = f"{_WHERE}: families[{index}] ({entry['id']})"
+    task = entry.get("task")
+    if task not in tasks:
+        raise ValueError(f"{where}: unknown task {task!r}; declare it under 'tasks'")
+    layout = entry.get("layout")
+    if layout not in KNOWN_LAYOUTS:
+        raise ValueError(f"{where}: layout {layout!r} is not in the dataset-view registry ({', '.join(KNOWN_LAYOUTS)})")
+    runner = entry.get("runner")
+    if not isinstance(runner, str) or not _RUNNER_ID.match(runner):
+        raise ValueError(f"{where}: runner {runner!r} must be lowercase letters, digits and - (starting with a letter)")
+    weights = entry.get("weights")
+    if weights not in WEIGHTS_SOURCES:
+        raise ValueError(f"{where}: 'weights' must be one of {', '.join(WEIGHTS_SOURCES)}")
+    for key in ("licence", "tier"):
+        if entry.get(key) is not None and not isinstance(entry[key], str):
+            raise ValueError(f"{where}: '{key}' must be text or null")
+    return Family(
+        id=entry["id"], label=_text(entry, "label", where), help=_text(entry, "help", where), task=task,
+        layout=layout, runner=runner, weights=weights, licence=entry.get("licence"), tier=entry.get("tier"),
+    )
+
+
+def _family_choices(family: Family, entry: dict[str, Any], index: int, metrics: dict[str, Metric]) -> Family:
+    """``family`` with its optional 'best' and 'tiles', checked against the metrics it lists."""
+    where = f"{_WHERE}: families[{index}] ({family.id})"
+    best = entry.get("best")
+    if best is not None:
+        _family_metric(best, f"{where}: 'best'", metrics, family.id)
+    tiles = None
+    if "tiles" in entry:
+        raw = entry["tiles"]
+        if not isinstance(raw, list) or not raw:
+            raise ValueError(f"{where}: 'tiles' must be a non-empty list")
+        tiles = tuple(_tile(t, f"{where}: tiles[{n}]", metrics, family.id) for n, t in enumerate(raw))
+        if len({t.metric for t in tiles}) != len(tiles):
+            raise ValueError(f"{where}: 'tiles' names a metric twice")
+    return replace(family, best=best, tiles=tiles)
+
+
+def _chart(entry: dict[str, Any], index: int, metrics: dict[str, Metric], families: set[str]) -> Chart:
     where = f"{_WHERE}: charts[{index}] ({entry['id']})"
     known = set(metrics)
     raw_y = entry.get("y", "auto")
@@ -487,6 +621,7 @@ def _chart(entry: dict[str, Any], index: int, metrics: dict[str, Metric]) -> Cha
             ChartView(
                 v["id"], _text(v, "label", f"{where} view {v['id']}"),
                 _id_list(v.get("metrics"), f"{where} view {v['id']}: 'metrics'", known, "metric"),
+                _optional_families(v, f"{where} view {v['id']}", families),
             )
             for v in raw_views
         )
@@ -499,6 +634,7 @@ def _chart(entry: dict[str, Any], index: int, metrics: dict[str, Metric]) -> Cha
     return Chart(
         id=entry["id"], title=_text(entry, "title", where), help=_text(entry, "help", where), y=y,
         metrics=chart_metrics, views=views, overfitting=overfitting,
+        families=_optional_families(entry, where, families),
     )
 
 
@@ -506,11 +642,9 @@ def parse_training_contract(text: str) -> TrainingContract:
     data = yaml.safe_load(text)
     if not isinstance(data, dict) or data.get("version") != 1:
         raise ValueError(f"{_WHERE}: expected a mapping with 'version: 1'")
+    tasks = tuple(_task(e, i) for i, e in enumerate(_entries(data.get("tasks"), "tasks")))
     family_rows = _entries(data.get("families"), "families")
-    families = tuple(
-        Family(e["id"], _text(e, "label", f"{_WHERE}: families[{i}]"), _text(e, "help", f"{_WHERE}: families[{i}]"))
-        for i, e in enumerate(family_rows)
-    )
+    families = tuple(_family(e, i, {t.id for t in tasks}) for i, e in enumerate(family_rows))
     family_ids = {f.id for f in families}
     parameters = tuple(_parameter(e, i, family_ids) for i, e in enumerate(_entries(data.get("parameters"), "parameters")))
     params = {p.id: p for p in parameters}
@@ -522,14 +656,15 @@ def parse_training_contract(text: str) -> TrainingContract:
     best = data.get("best")
     if best not in by_metric:
         raise ValueError(f"{_WHERE}: 'best' must name a declared metric id, not {best!r}")
-    charts = tuple(_chart(e, i, by_metric) for i, e in enumerate(_entries(data.get("charts"), "charts")))
+    families = tuple(_family_choices(f, family_rows[i], i, by_metric) for i, f in enumerate(families))
+    charts = tuple(_chart(e, i, by_metric, family_ids) for i, e in enumerate(_entries(data.get("charts"), "charts")))
     tiles = _id_list(data.get("tiles"), f"{_WHERE}: 'tiles'", set(by_metric), "metric")
     documents = tuple(
         DocumentType(e["id"], _text(e, "title", f"{_WHERE}: documents[{i}]"), _text(e, "help", f"{_WHERE}: documents[{i}]"))
         for i, e in enumerate(_entries(data.get("documents"), "documents"))
     )
     return TrainingContract(
-        version=1, families=families, parameters=parameters, presets=presets, metrics=metrics, best=best,
+        version=1, tasks=tasks, families=families, parameters=parameters, presets=presets, metrics=metrics, best=best,
         charts=charts, tiles=tiles, documents=documents,
     )
 

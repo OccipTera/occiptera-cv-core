@@ -1,9 +1,12 @@
 # A test contract with a second, fictional family (example.classify): one extra choice parameter and one
 # extra metric, beside a shared parameter and metric.
 version: 1
+tasks:
+  - {id: detect, label: Detection, help: Finds objects.}
+  - {id: classify, label: Classification, help: Names what is in a frame.}
 families:
-  - {id: ultralytics.detect, label: Detection, help: Finds objects.}
-  - {id: example.classify, label: Classification, help: Names what is in a frame.}
+  - {id: ultralytics.detect, label: Detection, help: Finds objects., task: detect, layout: yolo-boxes, runner: ultralytics, weights: framework}
+  - {id: example.classify, label: Classification, help: Names what is in a frame., task: classify, layout: yolo-boxes, runner: example-runner, weights: framework}
 parameters:
   - id: epochs
     label: Epochs
