@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import tempfile
 import urllib.request
 from pathlib import Path
 
@@ -50,7 +51,9 @@ def ensure_file(path: str, url: str, sha256: str, *, opener=urllib.request.urlop
         raise DownloadRefused(f"Refusing to download {target.name} over a non-https address.")
 
     target.parent.mkdir(parents=True, exist_ok=True)
-    temporary = target.with_name(f"{target.name}.{os.getpid()}.part")
+    descriptor, temporary_name = tempfile.mkstemp(dir=target.parent, prefix=f"{target.name}.", suffix=".part")
+    os.close(descriptor)
+    temporary = Path(temporary_name)
     digest = hashlib.sha256()
     try:
         with opener(url, timeout=timeout) as response, open(temporary, "wb") as out:

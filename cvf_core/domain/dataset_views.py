@@ -121,6 +121,8 @@ def _build_coco_boxes(version_dir: Path, data_dir: Path) -> ViewSummary:
 
 def _build_yolo_polygons(version_dir: Path, data_dir: Path) -> ViewSummary:
     width, height = _frame_size(version_dir)
+    if width <= 0 or height <= 0:
+        raise ValueError("The yolo-polygons view needs the frame size, but manifest.json has no frame width and height.")
     remap = class_id_remap(version_dir)
     object_class = _object_class(version_dir)
     frames = _version_frames(version_dir)
@@ -147,6 +149,13 @@ def _build_yolo_polygons(version_dir: Path, data_dir: Path) -> ViewSummary:
             target.write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
         else:
             left_out[reason] = left_out.get(reason, 0) + 1
+
+    if label_files == 0:
+        raise ValueError(f"No frame was kept in the yolo-polygons view; left out: {left_out}.")
+    kept_frames = {frame for frame, kept, *_ in results if kept}
+    val_frames = _split_frames(version_dir)["val"]
+    if val_frames and not kept_frames.intersection(val_frames):
+        raise ValueError(f"Every validation frame was left out of the yolo-polygons view; left out: {left_out}.")
 
     split_file = version_dir / "split.json"
     if split_file.is_file():

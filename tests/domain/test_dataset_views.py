@@ -130,13 +130,13 @@ def test_a_label_row_without_a_mask_of_its_class_leaves_the_frame_out(tmp_path):
     version = _make_version(
         tmp_path,
         objects={1: 3, 2: 7},
-        rows={0: [(3, 10, 10, 30, 30), (7, 50, 5, 90, 25)]},
+        rows={0: [(3, 10, 10, 30, 30), (7, 50, 5, 90, 25)], 1: []},
         masks={0: {1: _box_mask(10, 10, 30, 30)}},
-        split={"train": [0], "val": []},
+        split={"train": [0, 1], "val": []},
     )
     summary = build_view("yolo-polygons", version, tmp_path / "view")
     assert summary.left_out == {"box-without-outline": 1}
-    assert summary.label_files == 0 and summary.instances == 0
+    assert summary.label_files == 1 and summary.instances == 0
     assert not (tmp_path / "view" / "labels" / "000000.txt").exists()
 
 
@@ -145,13 +145,13 @@ def test_an_untraceable_mask_leaves_the_frame_out(tmp_path):
     version = _make_version(
         tmp_path,
         objects={1: 3},
-        rows={0: [(3, 10, 10, 30, 30)]},
+        rows={0: [(3, 10, 10, 30, 30)], 1: []},
         masks={0: {1: np.zeros((H, W), dtype=np.uint8)}},
-        split={"train": [0], "val": []},
+        split={"train": [0, 1], "val": []},
     )
     summary = build_view("yolo-polygons", version, tmp_path / "view")
     assert summary.left_out == {"unusable-mask": 1}
-    assert summary.label_files == 0 and summary.instances == 0
+    assert summary.label_files == 1 and summary.instances == 0
 
 
 def test_fewer_mask_files_than_label_rows_leaves_the_frame_out(tmp_path):
@@ -159,13 +159,13 @@ def test_fewer_mask_files_than_label_rows_leaves_the_frame_out(tmp_path):
     version = _make_version(
         tmp_path,
         objects={1: 3, 2: 3},
-        rows={0: [(3, 10, 10, 30, 30), (3, 50, 5, 90, 25)]},
+        rows={0: [(3, 10, 10, 30, 30), (3, 50, 5, 90, 25)], 1: []},
         masks={0: {1: _box_mask(10, 10, 30, 30)}},
-        split={"train": [0], "val": []},
+        split={"train": [0, 1], "val": []},
     )
     summary = build_view("yolo-polygons", version, tmp_path / "view")
     assert summary.left_out == {"missing-mask": 1}
-    assert summary.label_files == 0 and summary.instances == 0
+    assert summary.label_files == 1 and summary.instances == 0
 
 
 def test_a_frame_with_no_rows_and_no_masks_is_kept_as_an_empty_file(version_dir, tmp_path):
@@ -309,16 +309,31 @@ def test_a_mask_of_another_size_than_the_frame_leaves_the_frame_out(tmp_path):
     version = _make_version(
         tmp_path,
         objects={1: 3},
-        rows={0: [(3, 10, 10, 30, 30)]},
+        rows={0: [(3, 10, 10, 30, 30)], 1: []},
         masks={0: {1: _box_mask(10, 10, 30, 30, shape=(H + 10, W))}},
-        split={"train": [0], "val": []},
+        split={"train": [0, 1], "val": []},
     )
     summary = build_view("yolo-polygons", version, tmp_path / "view")
     assert summary.left_out == {"unusable-mask": 1}
-    assert summary.label_files == 0
+    assert summary.label_files == 1
 
 
 def test_a_polygon_below_the_iou_bar_leaves_the_frame_out(tmp_path, monkeypatch):
+    version = _make_version(
+        tmp_path,
+        objects={1: 3},
+        rows={0: [(3, 10, 10, 30, 30)], 1: []},
+        masks={0: {1: _box_mask(10, 10, 30, 30)}},
+        split={"train": [0, 1], "val": []},
+    )
+    monkeypatch.setattr(dataset_views, "polygon_iou", lambda polygon, mask: 0.84)
+    summary = build_view("yolo-polygons", version, tmp_path / "view")
+    assert summary.left_out == {"unusable-mask": 1}
+    assert summary.instances == 0
+    assert not (tmp_path / "view" / "labels" / "000000.txt").exists()
+
+
+def test_polygons_need_the_frame_size(tmp_path):
     version = _make_version(
         tmp_path,
         objects={1: 3},
@@ -326,8 +341,41 @@ def test_a_polygon_below_the_iou_bar_leaves_the_frame_out(tmp_path, monkeypatch)
         masks={0: {1: _box_mask(10, 10, 30, 30)}},
         split={"train": [0], "val": []},
     )
-    monkeypatch.setattr(dataset_views, "polygon_iou", lambda polygon, mask: 0.84)
-    summary = build_view("yolo-polygons", version, tmp_path / "view")
-    assert summary.left_out == {"unusable-mask": 1}
-    assert summary.instances == 0
-    assert not (tmp_path / "view" / "labels" / "000000.txt").exists()
+    (version / "manifest.json").write_text(json.dumps({"frame": {"width": 0, "height": H}}), encoding="utf-8")
+    with pytest.raises(ValueError, match="frame width and height"):
+        build_view("yolo-polygons", version, tmp_path / "view")
+
+
+def test_polygons_fail_when_no_frame_is_kept(tmp_path):
+    version = _make_version(
+        tmp_path,
+        objects={1: 3},
+        rows={0: [(3, 10, 10, 30, 30)]},
+        masks={0: {1: np.zeros((H, W), dtype=np.uint8)}},
+        split={"train": [0], "val": []},
+    )
+    with pytest.raises(ValueError, match="No frame was kept"):
+        build_view("yolo-polygons", version, tmp_path / "view")
+
+
+def test_polygons_fail_when_every_validation_frame_is_left_out(tmp_path):
+    version = _make_version(
+        tmp_path,
+        objects={1: 3},
+        rows={0: [(3, 10, 10, 30, 30)], 1: [(3, 10, 10, 30, 30)]},
+        masks={0: {1: _box_mask(10, 10, 30, 30)}, 1: {1: np.zeros((H, W), dtype=np.uint8)}},
+        split={"train": [0], "val": [1]},
+    )
+    with pytest.raises(ValueError, match="Every validation frame was left out"):
+        build_view("yolo-polygons", version, tmp_path / "view")
+
+
+def test_polygons_work_when_the_split_has_no_validation_frames(tmp_path):
+    version = _make_version(
+        tmp_path,
+        objects={1: 3},
+        rows={0: [(3, 10, 10, 30, 30)]},
+        masks={0: {1: _box_mask(10, 10, 30, 30)}},
+        split={"train": [0], "val": []},
+    )
+    assert build_view("yolo-polygons", version, tmp_path / "view").label_files == 1

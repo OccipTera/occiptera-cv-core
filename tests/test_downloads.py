@@ -86,3 +86,27 @@ def test_a_server_error_is_a_transport_failure(tmp_path):
 
     with pytest.raises(DownloadTransportError):
         ensure_file(str(tmp_path / "model.pt"), URL, DIGEST, opener=server_error)
+
+
+
+def test_two_downloads_of_one_target_use_distinct_temporary_names(tmp_path, monkeypatch):
+    import tempfile
+
+    names: list[str] = []
+    real = tempfile.mkstemp
+
+    def spy(*args, **kwargs):
+        descriptor, path = real(*args, **kwargs)
+        names.append(path)
+        return descriptor, path
+
+    monkeypatch.setattr(tempfile, "mkstemp", spy)
+    target = tmp_path / "model.pt"
+    ensure_file(str(target), URL, DIGEST, opener=_opener(PAYLOAD))
+    target.unlink()
+    with pytest.raises(DownloadRefused):
+        ensure_file(str(target), URL, DIGEST, opener=_opener(b"tampered"))
+    assert len(names) == 2 and names[0] != names[1]
+    assert all(n.endswith(".part") for n in names)
+    assert list(tmp_path.iterdir()) == []
+

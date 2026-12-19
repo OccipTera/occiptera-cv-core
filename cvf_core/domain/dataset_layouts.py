@@ -17,6 +17,7 @@ import json
 import shutil
 from pathlib import Path
 from typing import Any
+from xml.sax.saxutils import escape
 
 import yaml
 
@@ -163,7 +164,7 @@ def export_voc(version_dir: Path, out_dir: Path) -> None:
             for cid, x, y, w, h, _area in (_pixels(row, width, height) for row in _label_rows(version_dir, frame)):
                 parts += [
                     "  <object>",
-                    f"    <name>{names.get(cid, f'class_{cid}')}</name>",
+                    f"    <name>{escape(str(names.get(cid, f'class_{cid}')))}</name>",
                     "    <pose>Unspecified</pose>",
                     "    <truncated>0</truncated>",
                     "    <difficult>0</difficult>",

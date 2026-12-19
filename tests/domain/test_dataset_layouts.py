@@ -181,3 +181,17 @@ def test_export_masks_copies_only_kept_masks_into_splits_and_writes_classes(vers
     classes = json.loads((out / "classes.json").read_text())
     assert classes["objects"] == {"1": 0, "2": 1}
     assert classes["names"] == {"0": "car", "1": "truck"}
+
+
+def test_export_voc_escapes_class_names(version_dir):
+    objects = json.loads((version_dir / "objects.json").read_text())
+    for item in objects:
+        if item["class_id"] == 3:
+            item["class_name"] = "a<b&c"
+    (version_dir / "objects.json").write_text(json.dumps(objects), encoding="utf-8")
+    out = version_dir.parent / "voc_escaped"
+    export_voc(version_dir, out)
+    text = (out / "Annotations" / "000000.xml").read_text(encoding="utf-8")
+    assert "a&lt;b&amp;c" in text
+    assert ET.parse(out / "Annotations" / "000000.xml").getroot().findtext("object/name") == "a<b&c"
+

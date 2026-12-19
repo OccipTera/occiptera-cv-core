@@ -84,12 +84,6 @@ def polygon_iou(polygon: list[tuple[float, float]], mask: np.ndarray) -> float:
     return float(np.count_nonzero(mask_on & filled_on)) / union
 
 
-def _nearest_pair(previous: np.ndarray, current: np.ndarray) -> tuple[tuple[float, float], tuple[float, float]]:
-    """The closest pair of points, one on each part: ``(point on previous, point on current)``."""
-    delta = previous[:, None, :] - current[None, :, :]
-    index = np.unravel_index(np.argmin((delta * delta).sum(-1)), (len(previous), len(current)))
-    return (float(previous[index[0]][0]), float(previous[index[0]][1])), (float(current[index[1]][0]), float(current[index[1]][1]))
-
 def _walk_tree(parts: list[np.ndarray]) -> list[tuple[float, float]]:
     """One closed walk over all parts: the first part's loop with each child part's loop spliced in."""
     children: dict[int, list[tuple[int, int, int]]] = {index: [] for index in range(len(parts))}
