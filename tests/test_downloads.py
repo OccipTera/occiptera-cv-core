@@ -1,0 +1,73 @@
+"""Checkpoint files are fetched on first use, verified, and never half-written."""
+
+import hashlib
+import io
+
+import pytest
+
+from cvf_core.downloads import DownloadError, ensure_file, file_sha256
+
+PAYLOAD = b"not a real model" * 1000
+DIGEST = hashlib.sha256(PAYLOAD).hexdigest()
+URL = "https://example.test/model.pt"
+
+
+class _Response(io.BytesIO):
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+def _opener(body: bytes, calls: list[str] | None = None):
+    def opener(url, timeout=None):
+        if calls is not None:
+            calls.append(url)
+        return _Response(body)
+
+    return opener
+
+
+def test_an_existing_file_is_used_without_any_download(tmp_path):
+    target = tmp_path / "model.pt"
+    target.write_bytes(b"already here")
+    calls: list[str] = []
+    assert ensure_file(str(target), URL, DIGEST, opener=_opener(PAYLOAD, calls)) == str(target)
+    assert calls == []
+    assert target.read_bytes() == b"already here"
+
+
+def test_a_missing_file_is_downloaded_verified_and_kept(tmp_path):
+    target = tmp_path / "ckpt" / "model.pt"
+    calls: list[str] = []
+    assert ensure_file(str(target), URL, DIGEST, opener=_opener(PAYLOAD, calls)) == str(target)
+    assert calls == [URL]
+    assert file_sha256(target) == DIGEST
+    assert [p.name for p in target.parent.iterdir()] == ["model.pt"]  # no leftover partial file
+
+
+def test_a_download_with_the_wrong_hash_is_discarded(tmp_path):
+    target = tmp_path / "model.pt"
+    with pytest.raises(DownloadError, match="SHA-256"):
+        ensure_file(str(target), URL, DIGEST, opener=_opener(b"tampered"))
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_failed_download_leaves_no_file_behind(tmp_path):
+    def broken(url, timeout=None):
+        raise OSError("connection reset")
+
+    with pytest.raises(DownloadError, match="Could not download"):
+        ensure_file(str(tmp_path / "model.pt"), URL, DIGEST, opener=broken)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_missing_file_with_no_download_source_says_so(tmp_path):
+    with pytest.raises(DownloadError, match="no download"):
+        ensure_file(str(tmp_path / "model.pt"), "", "")
+
+
+def test_only_https_downloads_are_allowed(tmp_path):
+    with pytest.raises(DownloadError, match="non-https"):
+        ensure_file(str(tmp_path / "model.pt"), "http://example.test/model.pt", DIGEST, opener=_opener(PAYLOAD))
