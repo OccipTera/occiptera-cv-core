@@ -27,7 +27,6 @@ _RUNNER_ID = re.compile(r"^[a-z][a-z0-9-]*$")
 TASKS = ("detect", "segment", "obb", "classify", "pose")
 WEIGHTS_SOURCES = ("framework", "catalog")
 # The dataset layouts core can build. A local copy until cvf_core.domain.dataset_views lands in this
-# branch; then this tuple is replaced by dataset_views.LAYOUTS.
 KNOWN_LAYOUTS = ("yolo-boxes", "yolo-polygons", "coco-boxes")
 _TYPES = ("int", "float", "choice", "autoFloat")
 _AUTO = "auto"

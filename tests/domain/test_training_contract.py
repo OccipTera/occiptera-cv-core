@@ -310,3 +310,10 @@ def test_the_shipped_contract_refuses_a_view_family_that_does_not_exist(contract
     assert broken != text
     with pytest.raises(ValueError, match="view mask.*unknown family id 'ultralytics.ghost'"):
         parse_training_contract(broken)
+
+
+def test_known_layouts_match_the_dataset_view_registry():
+    from cvf_core.domain import dataset_views
+    from cvf_core.domain.training_contract import KNOWN_LAYOUTS
+
+    assert tuple(KNOWN_LAYOUTS) == tuple(dataset_views.LAYOUTS)
