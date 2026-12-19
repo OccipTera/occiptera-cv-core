@@ -199,7 +199,7 @@ def parse_result(path: Path, out_dir: Path) -> RunnerResult | None:
     None for a missing or unreadable file, one over 1 MB, one that is not a JSON object, a status other
     than completed, failed or cancelled, or a ``bestWeightsFile`` that does not resolve inside ``out_dir``
     (``..``, an absolute path elsewhere, a link out). ``metrics`` keeps only finite numbers (at most 100, keys up to 64 characters); ``error`` is cut at 2,000
-    characters. A result path that is a link or lies outside ``out_dir`` is refused.
+    characters. A result path that is a link is refused; a manifest must also lie inside ``out_dir``.
     """
     if not _file_inside(Path(path), Path(out_dir)):
         return None

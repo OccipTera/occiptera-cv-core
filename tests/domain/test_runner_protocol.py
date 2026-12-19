@@ -206,7 +206,7 @@ def test_a_result_file_that_is_a_link_is_refused(tmp_path):
     assert parse_manifest(out / "result.json", out, ["a"]) == []
 
 
-def test_a_result_or_manifest_outside_the_output_folder_is_refused(tmp_path):
+def test_a_manifest_outside_the_output_folder_is_refused(tmp_path):
     out = tmp_path / "out"
     out.mkdir()
     result = _write(tmp_path / "r.json", {"status": "completed"})
