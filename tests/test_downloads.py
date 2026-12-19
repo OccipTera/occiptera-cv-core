@@ -5,7 +5,7 @@ import io
 
 import pytest
 
-from cvf_core.downloads import DownloadError, ensure_file, file_sha256
+from cvf_core.downloads import DownloadError, DownloadRefused, DownloadTransportError, ensure_file, file_sha256
 
 PAYLOAD = b"not a real model" * 1000
 DIGEST = hashlib.sha256(PAYLOAD).hexdigest()
@@ -49,7 +49,7 @@ def test_a_missing_file_is_downloaded_verified_and_kept(tmp_path):
 
 def test_a_download_with_the_wrong_hash_is_discarded(tmp_path):
     target = tmp_path / "model.pt"
-    with pytest.raises(DownloadError, match="SHA-256"):
+    with pytest.raises(DownloadRefused, match="SHA-256"):
         ensure_file(str(target), URL, DIGEST, opener=_opener(b"tampered"))
     assert list(tmp_path.iterdir()) == []
 
@@ -58,16 +58,31 @@ def test_a_failed_download_leaves_no_file_behind(tmp_path):
     def broken(url, timeout=None):
         raise OSError("connection reset")
 
-    with pytest.raises(DownloadError, match="Could not download"):
+    with pytest.raises(DownloadTransportError, match="Could not download"):
         ensure_file(str(tmp_path / "model.pt"), URL, DIGEST, opener=broken)
     assert list(tmp_path.iterdir()) == []
 
 
 def test_a_missing_file_with_no_download_source_says_so(tmp_path):
-    with pytest.raises(DownloadError, match="no download"):
+    with pytest.raises(DownloadRefused, match="no download"):
         ensure_file(str(tmp_path / "model.pt"), "", "")
 
 
 def test_only_https_downloads_are_allowed(tmp_path):
-    with pytest.raises(DownloadError, match="non-https"):
+    with pytest.raises(DownloadRefused, match="non-https"):
         ensure_file(str(tmp_path / "model.pt"), "http://example.test/model.pt", DIGEST, opener=_opener(PAYLOAD))
+
+
+def test_both_kinds_of_failure_are_still_download_errors(tmp_path):
+    assert issubclass(DownloadRefused, DownloadError) and issubclass(DownloadTransportError, DownloadError)
+    assert not issubclass(DownloadRefused, DownloadTransportError)
+
+
+def test_a_server_error_is_a_transport_failure(tmp_path):
+    import urllib.error
+
+    def server_error(url, timeout=None):
+        raise urllib.error.HTTPError(url, 503, "unavailable", {}, None)
+
+    with pytest.raises(DownloadTransportError):
+        ensure_file(str(tmp_path / "model.pt"), URL, DIGEST, opener=server_error)

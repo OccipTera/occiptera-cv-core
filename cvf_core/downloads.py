@@ -18,6 +18,14 @@ class DownloadError(RuntimeError):
     """The file is missing and cannot be fetched, or what was fetched is not the expected file."""
 
 
+class DownloadRefused(DownloadError):
+    """Trying again cannot help: no download is listed, the address is not https, or the file does not match its pinned SHA-256."""
+
+
+class DownloadTransportError(DownloadError):
+    """The fetch itself failed (network, server error, disk); trying again later may work."""
+
+
 def file_sha256(path: str | Path) -> str:
     digest = hashlib.sha256()
     with open(path, "rb") as handle:
@@ -37,9 +45,9 @@ def ensure_file(path: str, url: str, sha256: str, *, opener=urllib.request.urlop
     if target.is_file():
         return str(target)
     if not url or not sha256:
-        raise DownloadError(f"Checkpoint {target.name} is not at {target.parent} and the catalogue has no download for it.")
+        raise DownloadRefused(f"Checkpoint {target.name} is not at {target.parent} and the catalogue has no download for it.")
     if not url.startswith("https://"):
-        raise DownloadError(f"Refusing to download {target.name} over a non-https address.")
+        raise DownloadRefused(f"Refusing to download {target.name} over a non-https address.")
 
     target.parent.mkdir(parents=True, exist_ok=True)
     temporary = target.with_name(f"{target.name}.{os.getpid()}.part")
@@ -50,12 +58,12 @@ def ensure_file(path: str, url: str, sha256: str, *, opener=urllib.request.urlop
                 digest.update(block)
                 out.write(block)
         if digest.hexdigest() != sha256.lower():
-            raise DownloadError(f"Downloaded {target.name} does not match its expected SHA-256; it was discarded.")
+            raise DownloadRefused(f"Downloaded {target.name} does not match its expected SHA-256; it was discarded.")
         os.replace(temporary, target)
     except DownloadError:
         raise
     except OSError as exc:
-        raise DownloadError(f"Could not download {target.name}: {exc}") from exc
+        raise DownloadTransportError(f"Could not download {target.name}: {exc}") from exc
     finally:
         temporary.unlink(missing_ok=True)
     return str(target)
