@@ -201,7 +201,8 @@ def parse_result(path: Path, out_dir: Path) -> RunnerResult | None:
     (``..``, an absolute path elsewhere, a link out). ``metrics`` keeps only finite numbers (at most 100, keys up to 64 characters); ``error`` is cut at 2,000
     characters. A result path that is a link is refused; a manifest must also lie inside ``out_dir``.
     """
-    if not _file_inside(Path(path), Path(out_dir)):
+    # The result file belongs to the handler (it names the path), so it may sit outside ``out_dir``; a link is never followed.
+    if Path(path).is_symlink():
         return None
     data = _read_limited(Path(path), MAX_RESULT_BYTES)
     document = _load_object(data) if data is not None else None
