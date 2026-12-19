@@ -8,6 +8,10 @@ TRAINING_FAILED = "Training failed. Please retry; contact support if it persists
 _TRAINING_ERROR_CATEGORIES: tuple[tuple[str, str], ...] = (
     ("out of memory", "Training ran out of GPU memory. Reduce the batch size or image size and retry."),
     ("timed out", "Training timed out. Retry with fewer epochs or a smaller image size."),
+    (
+        "unsupported yolo task type",
+        "This model needs a newer training component. Update the connector, or try again once the update is out.",
+    ),
 )
 
 

@@ -54,6 +54,7 @@ workloads:
     artifacts:
       read:
         - { container: dataset-versions, prefix: "{version_prefix}", only: ["objects.json", "split.json", "labels/"], when: version_prefix }
+        - { container: dataset-versions, prefix: "{version_prefix}", only: ["masks/"], when: dataset_masks }
         - { container: datasets, prefix: "{dataset_job_id}/", unless: version_prefix }
         - { container: videos, blob: "{source_video.key}" }
       write:
