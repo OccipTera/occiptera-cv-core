@@ -212,7 +212,7 @@ def test_a_manifest_outside_the_output_folder_is_refused(tmp_path):
     result = _write(tmp_path / "r.json", {"status": "completed"})
     manifest = _write(tmp_path / "m.json", {"documents": [{"type": "a", "file": "x.txt"}]})
     (out / "x.txt").write_text("x")
-    assert parse_result(result, out) is None
+    assert parse_result(result, out) is not None  # the handler owns the result path
     assert parse_manifest(manifest, out, ["a"]) == []
     inside = _write(out / "m.json", {"documents": [{"type": "a", "file": "x.txt"}]})
     assert len(parse_manifest(inside, out, ["a"])) == 1
