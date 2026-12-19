@@ -113,14 +113,14 @@ def test_a_result_resolves_its_weights_inside_the_output_folder(tmp_path):
     weights.write_bytes(b"w")
     for name in ("models/best.pt", str(weights)):
         result = parse_result(
-            _write(tmp_path / "r.json", {"status": "completed", "bestWeightsFile": name, "metrics": {"map50": 0.5, "bad": "x"}}),
+            _write(out / "r.json", {"status": "completed", "bestWeightsFile": name, "metrics": {"map50": 0.5, "bad": "x"}}),
             out,
         )
         assert result.status == "completed" and result.best_weights_file == weights.resolve()
         assert result.metrics == {"map50": 0.5} and result.error is None
-    failed = parse_result(_write(tmp_path / "r.json", {"status": "failed", "error": "boom"}), out)
+    failed = parse_result(_write(out / "r.json", {"status": "failed", "error": "boom"}), out)
     assert (failed.status, failed.error, failed.best_weights_file) == ("failed", "boom", None)
-    assert parse_result(_write(tmp_path / "r.json", {"status": "cancelled"}), out).status == "cancelled"
+    assert parse_result(_write(out / "r.json", {"status": "cancelled"}), out).status == "cancelled"
 
 
 def test_weights_outside_the_output_folder_are_refused(tmp_path):
@@ -128,7 +128,7 @@ def test_weights_outside_the_output_folder_are_refused(tmp_path):
     out.mkdir()
     (tmp_path / "secret.pt").write_bytes(b"s")
     for name in ("../secret.pt", "models/../../secret.pt", str(tmp_path / "secret.pt"), "/etc/passwd", ".", "", "a\x00b"):
-        result = parse_result(_write(tmp_path / "r.json", {"status": "completed", "bestWeightsFile": name}), out)
+        result = parse_result(_write(out / "r.json", {"status": "completed", "bestWeightsFile": name}), out)
         if name == "":
             assert result is not None and result.best_weights_file is None  # an empty name means no weights
         else:
@@ -143,16 +143,16 @@ def test_weights_behind_a_link_out_of_the_folder_are_refused(tmp_path):
         os.symlink(tmp_path / "secret.pt", out / "best.pt")
     except (OSError, NotImplementedError):
         pytest.skip("symbolic links are not available here")
-    assert parse_result(_write(tmp_path / "r.json", {"status": "completed", "bestWeightsFile": "best.pt"}), out) is None
+    assert parse_result(_write(out / "r.json", {"status": "completed", "bestWeightsFile": "best.pt"}), out) is None
 
 
 def test_an_oversize_or_malformed_result_is_refused(tmp_path):
     out = tmp_path / "out"
     out.mkdir()
-    big = _write(tmp_path / "r.json", json.dumps({"status": "failed", "error": "x" * MAX_RESULT_BYTES}))
+    big = _write(out / "r.json", json.dumps({"status": "failed", "error": "x" * MAX_RESULT_BYTES}))
     assert big.stat().st_size > MAX_RESULT_BYTES and parse_result(big, out) is None
     for text in ('{"status": "running"}', '{"status": 1}', "{}", "[]", "nope", '{"status": NaN}'):
-        assert parse_result(_write(tmp_path / "r.json", text), out) is None, text
+        assert parse_result(_write(out / "r.json", text), out) is None, text
     assert parse_result(tmp_path / "missing.json", out) is None
     assert parse_result(tmp_path, out) is None
 
@@ -161,6 +161,8 @@ def test_a_manifest_lists_only_files_inside_the_output_folder_with_known_types(t
     out = tmp_path / "out"
     (out / "results").mkdir(parents=True)
     (tmp_path / "elsewhere.json").write_text("{}")
+    for name in ("series", "masks", "again"):
+        (out / "results" / f"{name}.json").write_text("{}")
     manifest = _write(out / "results.json", {"documents": [
         {"type": "metrics-series", "file": "results/series.json"},
         {"type": "confusion-matrix", "file": "../elsewhere.json"},
@@ -185,8 +187,51 @@ def test_an_unusable_manifest_gives_no_documents(tmp_path):
     out.mkdir()
     assert parse_manifest(tmp_path / "missing.json", out) == []
     for text in ("nope", "[]", "{}", '{"documents": "x"}', '{"documents": {}}'):
-        assert parse_manifest(_write(tmp_path / "m.json", text), out) == []
+        assert parse_manifest(_write(out / "m.json", text), out) == []
     too_many = {"documents": [{"type": "metrics-series", "file": f"{i}.json"} for i in range(51)]}
-    assert parse_manifest(_write(tmp_path / "m.json", too_many), out) == []
-    huge = _write(tmp_path / "m.json", json.dumps({"documents": [], "pad": "x" * (1024 * 1024)}))
+    assert parse_manifest(_write(out / "m.json", too_many), out) == []
+    huge = _write(out / "m.json", json.dumps({"documents": [], "pad": "x" * (1024 * 1024)}))
     assert parse_manifest(huge, out) == []
+
+
+def test_a_result_file_that_is_a_link_is_refused(tmp_path):
+    out = tmp_path / "out"
+    out.mkdir()
+    real = _write(tmp_path / "real.json", {"status": "completed"})
+    try:
+        os.symlink(real, out / "result.json")
+    except (OSError, NotImplementedError):
+        pytest.skip("symbolic links are not available here")
+    assert parse_result(out / "result.json", out) is None
+    assert parse_manifest(out / "result.json", out, ["a"]) == []
+
+
+def test_a_result_or_manifest_outside_the_output_folder_is_refused(tmp_path):
+    out = tmp_path / "out"
+    out.mkdir()
+    result = _write(tmp_path / "r.json", {"status": "completed"})
+    manifest = _write(tmp_path / "m.json", {"documents": [{"type": "a", "file": "x.txt"}]})
+    (out / "x.txt").write_text("x")
+    assert parse_result(result, out) is None
+    assert parse_manifest(manifest, out, ["a"]) == []
+    inside = _write(out / "m.json", {"documents": [{"type": "a", "file": "x.txt"}]})
+    assert len(parse_manifest(inside, out, ["a"])) == 1
+
+
+def test_a_folder_is_not_a_weights_or_document_file(tmp_path):
+    out = tmp_path / "out"
+    (out / "models").mkdir(parents=True)
+    assert parse_result(_write(tmp_path / "r.json", {"status": "completed", "bestWeightsFile": "models"}), out) is None
+    inside = _write(out / "m.json", {"documents": [{"type": "a", "file": "models"}, {"type": "b", "file": "gone.txt"}]})
+    assert parse_manifest(inside, out, ["a", "b"]) == []
+
+
+def test_metrics_are_capped_in_count_and_key_length_and_error_is_cut(tmp_path):
+    out = tmp_path / "out"
+    out.mkdir()
+    metrics = {f"m{i}": float(i) for i in range(300)}
+    metrics["k" * 65] = 1.0
+    path = _write(out / "r.json", {"status": "failed", "metrics": metrics, "error": "e" * 5000})
+    result = parse_result(path, out)
+    assert len(result.metrics) == 100 and all(len(k) <= 64 for k in result.metrics)
+    assert len(result.error) == 2000

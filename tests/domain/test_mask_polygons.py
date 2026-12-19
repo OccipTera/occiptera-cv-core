@@ -105,3 +105,52 @@ def test_polygon_iou_of_identical_shapes_is_one_and_of_disjoint_shapes_is_zero()
     polygon = mask_to_polygon(shape, 1920, 1080)
     assert polygon_iou(polygon, shape) >= 0.99
     assert polygon_iou(polygon, other) == 0.0
+
+def _rect(mask, x1, y1, x2, y2):
+    mask[y1:y2, x1:x2] = 255
+
+
+def _iou_of(mask):
+    height, width = mask.shape
+    polygon = mask_to_polygon(mask, width, height)
+    assert polygon is not None
+    return polygon_iou(polygon, mask)
+
+
+def test_two_far_apart_rectangles_join_into_one_polygon_with_cancelling_bridges():
+    mask = np.zeros((200, 300), np.uint8)
+    _rect(mask, 20, 20, 80, 80)
+    _rect(mask, 150, 40, 220, 120)
+    assert _iou_of(mask) >= 0.95
+
+
+def test_three_far_apart_rectangles_of_different_shapes():
+    mask = np.zeros((300, 400), np.uint8)
+    _rect(mask, 10, 10, 90, 60)
+    _rect(mask, 300, 200, 380, 290)
+    _rect(mask, 150, 120, 200, 250)
+    assert _iou_of(mask) >= 0.95
+
+
+def test_a_circle_and_a_square_far_apart():
+    mask = circle_mask(60, 60, 40, shape=(250, 400))
+    _rect(mask, 280, 150, 370, 240)
+    assert _iou_of(mask) >= 0.95
+
+
+def test_random_multi_blob_masks_keep_a_high_iou():
+    rng = np.random.default_rng(1234)
+    ious = []
+    for _ in range(60):
+        mask = np.zeros((300, 400), np.uint8)
+        for _part in range(int(rng.integers(2, 5))):
+            w, h = rng.integers(40, 90, size=2)
+            x = int(rng.integers(0, 400 - w))
+            y = int(rng.integers(0, 300 - h))
+            if rng.random() < 0.5:
+                _rect(mask, x, y, x + int(w), y + int(h))
+            else:
+                mask |= circle_mask(x + int(w) // 2, y + int(h) // 2, int(min(w, h)) // 2, shape=(300, 400))
+        ious.append(_iou_of(mask))
+    assert float(np.mean(ious)) >= 0.97
+    assert min(ious) >= 0.9

@@ -49,23 +49,10 @@ def mask_to_polygon(mask: np.ndarray, width: int, height: int) -> list[tuple[flo
         epsilon = max(_EPSILON_FLOOR, _EPSILON_FRACTION * cv2.arcLength(contour, True))
         parts.append(cv2.approxPolyDP(contour, epsilon, True).reshape(-1, 2).astype(float))
 
-    # Rotate every part but the last so the point nearest the NEXT part is its last point: the chord
-    # from a part's last point to the bridge point is then degenerate, and fillPoly's even-odd rule
-    # does not cancel the winding inside a non-convex part (an interior chord halves it).
-    for index, part in enumerate(parts[:-1]):
-        first, _ = _nearest_pair(part, parts[index + 1])
-        at = int(np.argmin(((part - first) ** 2).sum(-1)))
-        parts[index] = np.roll(part, -(at + 1) % len(part), axis=0)
-
-    points: list[tuple[float, float]] = [(float(x), float(y)) for x, y in parts[0]]
-    for previous, current in zip(parts, parts[1:]):
-        # The zero-width bridge: the nearest point of each part, visited there and back.
-        first, second = _nearest_pair(previous, current)
-        points.append(first)
-        points.append(second)
-        points.append(second)
-        points.append(first)
-        points.extend((float(x), float(y)) for x, y in current)
+    # The parts are joined by a minimum spanning tree of shortest bridges. Every bridge is walked both
+    # ways (out to the child part, round it, back over the same segment), so its chord cancels exactly
+    # under fillPoly and the shortest ones leave the fewest edge pixels.
+    points = _walk_tree(parts)
 
     if len(points) < 3:
         return None
@@ -102,3 +89,41 @@ def _nearest_pair(previous: np.ndarray, current: np.ndarray) -> tuple[tuple[floa
     delta = previous[:, None, :] - current[None, :, :]
     index = np.unravel_index(np.argmin((delta * delta).sum(-1)), (len(previous), len(current)))
     return (float(previous[index[0]][0]), float(previous[index[0]][1])), (float(current[index[1]][0]), float(current[index[1]][1]))
+
+def _walk_tree(parts: list[np.ndarray]) -> list[tuple[float, float]]:
+    """One closed walk over all parts: the first part's loop with each child part's loop spliced in."""
+    children: dict[int, list[tuple[int, int, int]]] = {index: [] for index in range(len(parts))}
+    joined = [0]
+    pending = list(range(1, len(parts)))
+    while pending:
+        best = None
+        for i in joined:
+            for j in pending:
+                delta = parts[i][:, None, :] - parts[j][None, :, :]
+                flat = int(np.argmin((delta * delta).sum(-1)))
+                a, b = np.unravel_index(flat, (len(parts[i]), len(parts[j])))
+                distance = float(((parts[i][a] - parts[j][b]) ** 2).sum())
+                if best is None or distance < best[0]:
+                    best = (distance, i, j, int(a), int(b))
+        _, i, j, a, b = best
+        children[i].append((a, j, b))  # exit vertex on i, child part, entry vertex on the child
+        joined.append(j)
+        pending.remove(j)
+
+    def walk(index: int, entry: int) -> list[tuple[float, float]]:
+        part = parts[index]
+        by_vertex: dict[int, list[tuple[int, int]]] = {}
+        for exit_vertex, child, child_entry in children[index]:
+            by_vertex.setdefault(exit_vertex, []).append((child, child_entry))
+        out: list[tuple[float, float]] = []
+        for step in range(len(part)):
+            vertex = (entry + step) % len(part)
+            point = (float(part[vertex][0]), float(part[vertex][1]))
+            out.append(point)
+            for child, child_entry in by_vertex.get(vertex, []):
+                out.extend(walk(child, child_entry))
+                out.append(point)
+        out.append((float(part[entry][0]), float(part[entry][1])))
+        return out
+
+    return walk(0, 0)

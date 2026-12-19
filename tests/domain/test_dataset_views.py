@@ -304,3 +304,30 @@ def test_materialize_view_images_yolo_boxes_arranges_the_published_split(tmp_pat
     assert written == 4
     assert sorted(path.name for path in (data_dir / "images" / "train").iterdir()) == ["000000.jpg", "000001.jpg"]
     assert sorted(path.name for path in (data_dir / "images" / "val").iterdir()) == ["000002.jpg", "000003.jpg"]
+
+def test_a_mask_of_another_size_than_the_frame_leaves_the_frame_out(tmp_path):
+    version = _make_version(
+        tmp_path,
+        objects={1: 3},
+        rows={0: [(3, 10, 10, 30, 30)]},
+        masks={0: {1: _box_mask(10, 10, 30, 30, shape=(H + 10, W))}},
+        split={"train": [0], "val": []},
+    )
+    summary = build_view("yolo-polygons", version, tmp_path / "view")
+    assert summary.left_out == {"unusable-mask": 1}
+    assert summary.label_files == 0
+
+
+def test_a_polygon_below_the_iou_bar_leaves_the_frame_out(tmp_path, monkeypatch):
+    version = _make_version(
+        tmp_path,
+        objects={1: 3},
+        rows={0: [(3, 10, 10, 30, 30)]},
+        masks={0: {1: _box_mask(10, 10, 30, 30)}},
+        split={"train": [0], "val": []},
+    )
+    monkeypatch.setattr(dataset_views, "polygon_iou", lambda polygon, mask: 0.84)
+    summary = build_view("yolo-polygons", version, tmp_path / "view")
+    assert summary.left_out == {"unusable-mask": 1}
+    assert summary.instances == 0
+    assert not (tmp_path / "view" / "labels" / "000000.txt").exists()

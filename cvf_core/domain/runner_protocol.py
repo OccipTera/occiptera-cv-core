@@ -32,6 +32,8 @@ MAX_MANIFEST_ENTRIES = 50
 MAX_MESSAGE_CHARS = 4000
 MAX_ERROR_CHARS = 2000
 MAX_CLASS_NAMES = 1000
+MAX_METRICS = 100
+MAX_METRIC_KEY_CHARS = 64
 IMAGE_MODES = ("ready", "from-video")
 RESULT_STATUSES = ("completed", "failed", "cancelled")
 _LEVELS = ("debug", "info", "warn", "warning", "error")
@@ -151,7 +153,7 @@ def parse_event_line(raw: str | bytes, allowed_metric_ids: Iterable[str]) -> dic
 
 def _read_limited(path: Path, limit: int) -> bytes | None:
     try:
-        if not path.is_file() or path.stat().st_size > limit:
+        if path.is_symlink() or not path.is_file() or path.stat().st_size > limit:
             return None
         data = path.read_bytes()
     except OSError:
@@ -169,7 +171,18 @@ def _inside(out_dir: Path, name: Any) -> Path | None:
         target.relative_to(root)
     except (OSError, ValueError):
         return None
-    return target if target != root else None
+    return target if target != root and target.is_file() else None
+
+
+def _file_inside(path: Path, out_dir: Path) -> bool:
+    """True when ``path`` is not a link and resolves inside ``out_dir``."""
+    try:
+        if path.is_symlink():
+            return False
+        path.resolve().relative_to(out_dir.resolve())
+    except (OSError, ValueError):
+        return False
+    return True
 
 
 @dataclass(frozen=True)
@@ -185,8 +198,11 @@ def parse_result(path: Path, out_dir: Path) -> RunnerResult | None:
 
     None for a missing or unreadable file, one over 1 MB, one that is not a JSON object, a status other
     than completed, failed or cancelled, or a ``bestWeightsFile`` that does not resolve inside ``out_dir``
-    (``..``, an absolute path elsewhere, a link out). ``metrics`` keeps only finite numbers.
+    (``..``, an absolute path elsewhere, a link out). ``metrics`` keeps only finite numbers (at most 100, keys up to 64 characters); ``error`` is cut at 2,000
+    characters. A result path that is a link or lies outside ``out_dir`` is refused.
     """
+    if not _file_inside(Path(path), Path(out_dir)):
+        return None
     data = _read_limited(Path(path), MAX_RESULT_BYTES)
     document = _load_object(data) if data is not None else None
     if document is None or document.get("status") not in RESULT_STATUSES:
@@ -201,10 +217,22 @@ def parse_result(path: Path, out_dir: Path) -> RunnerResult | None:
     return RunnerResult(
         status=document["status"],
         error=error[:MAX_ERROR_CHARS] if isinstance(error, str) and error else None,
-        metrics={k: float(v) for k, v in metrics.items() if isinstance(k, str) and _finite(v)}
-        if isinstance(metrics, dict) else {},
+        metrics=_clean_metrics(metrics),
         best_weights_file=weights,
     )
+
+
+def _clean_metrics(metrics: Any) -> dict[str, float]:
+    """Finite numbers under text keys of at most 64 characters, the first 100 of them."""
+    if not isinstance(metrics, dict):
+        return {}
+    clean: dict[str, float] = {}
+    for key, value in metrics.items():
+        if len(clean) >= MAX_METRICS:
+            break
+        if isinstance(key, str) and 0 < len(key) <= MAX_METRIC_KEY_CHARS and _finite(value):
+            clean[key] = float(value)
+    return clean
 
 
 @dataclass(frozen=True)
@@ -225,6 +253,8 @@ def parse_manifest(path: Path, out_dir: Path, allowed_types: Iterable[str] | Non
 
         allowed_types = load_training_contract().document_type_ids
     allowed = set(allowed_types)
+    if not _file_inside(Path(path), Path(out_dir)):
+        return []
     data = _read_limited(Path(path), MAX_MANIFEST_BYTES)
     document = _load_object(data) if data is not None else None
     listed = document.get("documents") if document else None

@@ -9,7 +9,8 @@ row per kept mask, ``<contiguous class id> x1 y1 x2 y2 ...`` with the polygon po
 The polygon layout cross-checks every frame against its masks: a frame is kept only when every class
 it labels has exactly as many masks as label rows and each row matches a distinct mask of its class
 with box IoU >= 0.5. A frame that fails is left out (no label file) and counted in the summary's
-``left_out`` by reason: ``unusable-mask`` (``mask_to_polygon`` returned None for one of its masks),
+``left_out`` by reason: ``unusable-mask`` (``mask_to_polygon`` returned None for one of its masks, a mask's shape is not the
+frame's, or a polygon reproduces its mask with IoU below 0.85),
 ``box-without-outline`` (a label row has no mask of its class, or none matches it within the IoU
 threshold) or ``missing-mask`` (a class's mask-file count differs from its label-row count). Frames
 with no label rows and no masks are kept as empty files.
@@ -49,6 +50,9 @@ _POOL_THRESHOLD_MASKS = 500
 
 # The box IoU a label row must reach against its mask for the frame to be kept.
 _MIN_BOX_IOU = 0.5
+
+# The polygon IoU every kept instance must reach against its mask.
+_MIN_POLYGON_IOU = 0.85
 
 _NEEDS = {
     "yolo-boxes": frozenset({"labels"}),
@@ -182,6 +186,8 @@ def _polygon_frame_worker(args: tuple) -> tuple:
             continue
         with Image.open(mask_paths[object_id]) as image:
             mask = np.asarray(image)
+        if mask.shape != (height, width):
+            return (frame, False, "unusable-mask", [], [])
         polygon = mask_to_polygon(mask, width, height)
         if polygon is None:
             return (frame, False, "unusable-mask", [], [])
@@ -207,6 +213,8 @@ def _polygon_frame_worker(args: tuple) -> tuple:
     kept.sort(key=lambda item: item[0])  # object_id order, like the version's own label files
     lines = [f"{class_id} " + " ".join(f"{x:.6f} {y:.6f}" for x, y in polygon) for _, class_id, polygon, _ in kept]
     ious = [iou for _, _, _, iou in kept]
+    if any(iou < _MIN_POLYGON_IOU for iou in ious):
+        return (frame, False, "unusable-mask", [], [])
     return (frame, True, None, lines, ious)
 
 
