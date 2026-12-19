@@ -24,6 +24,13 @@ DOCUMENT_VERSION = 1
 METRICS_SERIES = "metrics-series"
 CONFUSION_MATRIX = "confusion-matrix"
 SAMPLE_PREDICTIONS = "sample-predictions"
+SAMPLE_MASKS = "sample-masks"
+MAX_MASK_DETECTIONS = 50
+MIN_POLYGON_POINTS = 3
+MAX_POLYGON_POINTS = 200
+MAX_CLASSES = 100
+MAX_FRAME_SIDE = 16384
+COORDINATE_DECIMALS = 4
 MAX_PREDICTIONS = 6
 MAX_PREDICTION_BYTES = 250 * 1024
 
@@ -126,6 +133,95 @@ def sample_predictions_document(indexes: list[int]) -> dict[str, Any]:
     }
 
 
+def _unit(value: Any) -> float | None:
+    """``value`` rounded to the document's 4 decimals when it is a finite number in 0..1, else None."""
+    if not _finite(value) or not 0 <= value <= 1:
+        return None
+    return round(float(value), COORDINATE_DECIMALS)
+
+
+def _parse_mask_detection(raw: Any, class_count: int) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    class_id = raw.get("classId")
+    if isinstance(class_id, bool) or not isinstance(class_id, int) or not 0 <= class_id < class_count:
+        return None
+    confidence = _unit(raw.get("confidence"))
+    box = raw.get("box")
+    polygon = raw.get("polygon")
+    if confidence is None or not isinstance(box, list) or len(box) != 4:
+        return None
+    x1, y1, x2, y2 = (_unit(v) for v in box)
+    if None in (x1, y1, x2, y2) or x1 > x2 or y1 > y2:
+        return None
+    if not isinstance(polygon, list) or not MIN_POLYGON_POINTS <= len(polygon) <= MAX_POLYGON_POINTS:
+        return None
+    points: list[list[float]] = []
+    for point in polygon:
+        if not isinstance(point, list) or len(point) != 2:
+            return None
+        x, y = _unit(point[0]), _unit(point[1])
+        if x is None or y is None:
+            return None
+        points.append([x, y])
+    return {"classId": class_id, "confidence": confidence, "box": [x1, y1, x2, y2], "polygon": points}
+
+
+def _parse_masks(doc: dict[str, Any]) -> dict[str, Any] | None:
+    classes, raw = doc.get("classes"), doc.get("items")
+    if not isinstance(classes, list) or not 1 <= len(classes) <= MAX_CLASSES:
+        return None
+    if any(not isinstance(n, str) or not 0 < len(n) <= MAX_CLASS_NAME for n in classes):
+        return None
+    if not isinstance(raw, list) or not 1 <= len(raw) <= MAX_PREDICTIONS:
+        return None
+    items: list[dict[str, Any]] = []
+    seen: set[int] = set()
+    for item in raw:
+        if not isinstance(item, dict):
+            return None
+        index = item.get("index")
+        if isinstance(index, bool) or not isinstance(index, int) or not 1 <= index <= MAX_PREDICTIONS:
+            return None
+        if index in seen:
+            return None
+        seen.add(index)
+        size = []
+        for key in ("width", "height"):
+            side = item.get(key)
+            if isinstance(side, bool) or not isinstance(side, int) or not 1 <= side <= MAX_FRAME_SIDE:
+                return None
+            size.append(side)
+        found = item.get("detections")
+        if not isinstance(found, list) or len(found) > MAX_MASK_DETECTIONS:
+            return None
+        detections = [_parse_mask_detection(d, len(classes)) for d in found]
+        if any(d is None for d in detections):
+            return None
+        items.append({"index": index, "width": size[0], "height": size[1], "detections": detections})
+    return {"type": SAMPLE_MASKS, "version": DOCUMENT_VERSION, "classes": list(classes), "items": items}
+
+
+def sample_masks_document(classes: list[str], items: list[dict[str, Any]]) -> dict[str, Any]:
+    """The sample masks: the class names and one item per sample frame.
+
+    Each item is ``{index, width, height, detections}`` with ``index`` in 1..``MAX_PREDICTIONS`` (the
+    sample-prediction JPEG it belongs to), the frame size in pixels, and detections
+    ``{classId, confidence, box [x1, y1, x2, y2], polygon [[x, y], ...]}`` in 0..1 of the frame.
+    Coordinates are rounded to 4 decimals. Anything the parser would refuse raises ValueError.
+    """
+    doc = _parse_masks({"classes": classes, "items": items})
+    if doc is None:
+        raise ValueError(
+            f"sample masks hold 1 to {MAX_CLASSES} class names, 1 to {MAX_PREDICTIONS} items with a unique index, "
+            f"up to {MAX_MASK_DETECTIONS} detections each, polygons of {MIN_POLYGON_POINTS} to {MAX_POLYGON_POINTS} "
+            "points, and coordinates and confidences in 0..1"
+        )
+    if len(json.dumps(doc, separators=(",", ":"))) > MAX_DOCUMENT_BYTES:
+        raise ValueError("sample masks are larger than a result document may be")
+    return doc
+
+
 def _reject_constant(_name: str) -> Any:
     raise ValueError("not a finite number")
 
@@ -208,7 +304,7 @@ def parse_result_document(contract: TrainingContract, doc_type: str, raw: bytes)
     returned epochs, a matrix that is not square, is over 101 by 101 or holds a negative or oversized
     cell, a class name that is empty or over 100 characters, or sample predictions whose ``items`` are
     not 1 to ``MAX_PREDICTIONS`` objects each holding a unique ``index`` in 1..``MAX_PREDICTIONS`` and
-    a ``file`` named for it.
+    a ``file`` named for it, or sample masks that break a limit of ``sample_masks_document``.
     """
     if contract.document_type(doc_type) is None or not isinstance(raw, (bytes, bytearray)):
         return None
@@ -228,4 +324,6 @@ def parse_result_document(contract: TrainingContract, doc_type: str, raw: bytes)
         return _parse_matrix(doc)
     if doc_type == SAMPLE_PREDICTIONS:
         return _parse_predictions(doc)
+    if doc_type == SAMPLE_MASKS:
+        return _parse_masks(doc)
     return None

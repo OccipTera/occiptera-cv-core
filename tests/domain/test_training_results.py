@@ -15,6 +15,7 @@ from cvf_core.domain.training_results import (
     epoch_point,
     metrics_series_document,
     parse_result_document,
+    sample_masks_document,
     sample_predictions_document,
 )
 
@@ -30,8 +31,8 @@ def _raw(doc):
     return json.dumps(doc, separators=(",", ":")).encode()
 
 
-def _series(n):
-    points = [_point(e) for e in range(1, n + 1)]
+def _series(n, metrics=METRICS):
+    points = [epoch_point(e, {m: 0.123456789 * (i + 1) / 10 for i, m in enumerate(metrics)}) for e in range(1, n + 1)]
     return metrics_series_document(points, {"map50": 0.9}, 7)
 
 
@@ -61,8 +62,11 @@ def test_downsample_leaves_short_series_alone_and_checks_arguments():
 
 
 def test_document_sizes():
-    assert len(_raw(_series(1000))) < 200_000
-    assert len(_raw(_series(80))) < 15_000
+    detect = CONTRACT.metric_ids_for("ultralytics.detect")
+    assert len(_raw(_series(1000, detect))) < 200_000
+    assert len(_raw(_series(80, detect))) < 15_000
+    # Segmentation records six more numbers an epoch; a full series is still far below the 2 MB limit.
+    assert len(_raw(_series(1000))) < 350_000
 
 
 def test_series_roundtrip_and_limit():
@@ -227,7 +231,122 @@ def test_prediction_key():
 
 def test_catalog_models_have_families():
     catalog = load_catalog()
-    assert all(m.family == "ultralytics.detect" for m in catalog.training_models)
+    assert {m.family for m in catalog.training_models} == {"ultralytics.detect", "ultralytics.segment"}
     assert catalog.training_model("yolov8n").id == "yolov8n"
     assert catalog.training_model("nope") is None
     assert catalog.training_model(None) is None
+
+
+# ---------------------------------------------------------------------------------------------
+# sample-masks
+# ---------------------------------------------------------------------------------------------
+
+def _detection(**over):
+    base = {
+        "classId": 0, "confidence": 0.9, "box": [0.1, 0.2, 0.5, 0.8],
+        "polygon": [[0.1, 0.2], [0.5, 0.2], [0.3, 0.8]],
+    }
+    return {**base, **over}
+
+
+def _item(index=1, detections=None):
+    return {"index": index, "width": 1920, "height": 1080, "detections": [_detection()] if detections is None else detections}
+
+
+def _masks(classes=("person", "forklift"), items=None):
+    return {
+        "type": "sample-masks", "version": 1, "classes": list(classes),
+        "items": [_item()] if items is None else items,
+    }
+
+
+def _parse_masks(doc):
+    return parse_result_document(CONTRACT, "sample-masks", _raw(doc))
+
+
+def test_a_valid_sample_masks_document_is_accepted_and_the_builder_matches():
+    built = sample_masks_document(["person", "forklift"], [_item(1), _item(2, [])])
+    assert built["type"] == "sample-masks" and built["version"] == 1
+    assert _parse_masks(built) == built
+    assert _parse_masks(_masks()) == _masks()
+    assert CONTRACT.document_type("sample-masks").title == "Sample predictions"
+
+
+def test_sample_masks_round_to_four_decimals_and_drop_unknown_keys():
+    doc = _masks(items=[_item(1, [_detection(confidence=0.912345, polygon=[[0.123456, 0.2], [0.5, 0.2], [0.3, 0.80004]], extra=1)])])
+    doc["note"] = "x"
+    parsed = _parse_masks(doc)
+    assert parsed["items"][0]["detections"][0]["confidence"] == 0.9123
+    assert parsed["items"][0]["detections"][0]["polygon"][0] == [0.1235, 0.2]
+    assert parsed["items"][0]["detections"][0]["polygon"][2] == [0.3, 0.8]
+    assert "note" not in parsed and "extra" not in parsed["items"][0]["detections"][0]
+
+
+def _bad_masks():
+    many = [_detection() for _ in range(51)]
+    yield "51 detections", _masks(items=[_item(1, many)])
+    yield "7 items", _masks(items=[_item(i) for i in range(1, 8)])
+    yield "no items", _masks(items=[])
+    yield "duplicate index", _masks(items=[_item(1), _item(1)])
+    yield "index 0", _masks(items=[_item(0)])
+    yield "index 7", _masks(items=[_item(7)])
+    yield "bool index", _masks(items=[_item(True)])
+    yield "2 point polygon", _masks(items=[_item(1, [_detection(polygon=[[0.1, 0.1], [0.2, 0.2]])])])
+    yield "201 point polygon", _masks(items=[_item(1, [_detection(polygon=[[0.1, 0.1]] * 201)])])
+    yield "x above 1", _masks(items=[_item(1, [_detection(polygon=[[1.1, 0.1], [0.2, 0.2], [0.3, 0.3]])])])
+    yield "y below 0", _masks(items=[_item(1, [_detection(polygon=[[0.1, -0.1], [0.2, 0.2], [0.3, 0.3]])])])
+    yield "point of three", _masks(items=[_item(1, [_detection(polygon=[[0.1, 0.1, 0.1], [0.2, 0.2], [0.3, 0.3]])])])
+    yield "box out of range", _masks(items=[_item(1, [_detection(box=[0.1, 0.2, 0.5, 1.5])])])
+    yield "box reversed", _masks(items=[_item(1, [_detection(box=[0.6, 0.2, 0.5, 0.8])])])
+    yield "box of three", _masks(items=[_item(1, [_detection(box=[0.1, 0.2, 0.5])])])
+    yield "confidence above 1", _masks(items=[_item(1, [_detection(confidence=1.01)])])
+    yield "confidence below 0", _masks(items=[_item(1, [_detection(confidence=-0.1)])])
+    yield "confidence text", _masks(items=[_item(1, [_detection(confidence="0.9")])])
+    yield "classId outside classes", _masks(items=[_item(1, [_detection(classId=2)])])
+    yield "negative classId", _masks(items=[_item(1, [_detection(classId=-1)])])
+    yield "bool classId", _masks(items=[_item(1, [_detection(classId=True)])])
+    yield "101 class names", _masks(classes=[f"c{i}" for i in range(101)])
+    yield "no class names", _masks(classes=[])
+    yield "empty class name", _masks(classes=["person", ""])
+    yield "101 character class name", _masks(classes=["x" * 101])
+    yield "class name not text", _masks(classes=[5])
+    yield "no width", _masks(items=[{"index": 1, "height": 1080, "detections": []}])
+    yield "zero height", _masks(items=[{"index": 1, "width": 10, "height": 0, "detections": []}])
+    yield "detections not a list", _masks(items=[{"index": 1, "width": 10, "height": 10, "detections": {}}])
+    yield "wrong type", {**_masks(), "type": "sample-predictions"}
+    yield "wrong version", {**_masks(), "version": 2}
+
+
+@pytest.mark.parametrize(("case", "doc"), list(_bad_masks()), ids=[c for c, _ in _bad_masks()])
+def test_sample_masks_that_break_a_limit_are_ignored(case, doc):
+    assert _parse_masks(doc) is None
+
+
+def test_sample_masks_at_their_limits_are_accepted():
+    full = _masks(
+        classes=[f"{i:0100d}" for i in range(100)],
+        items=[_item(i, [_detection(classId=99, polygon=[[0.5, 0.5]] * 200) for _ in range(50)]) for i in range(1, 7)],
+    )
+    raw = _raw(full)
+    assert len(raw) < MAX_DOCUMENT_BYTES
+    assert parse_result_document(CONTRACT, "sample-masks", raw) is not None
+    edge = _masks(items=[_item(1, [_detection(polygon=[[0, 0], [1, 0], [1, 1]], box=[0, 0, 1, 1], confidence=1)])])
+    assert _parse_masks(edge) == edge
+
+
+def test_sample_masks_over_two_megabytes_are_ignored():
+    doc = _masks()
+    raw = _raw(doc)
+    padded = raw[:-1] + b',"pad":"' + b"x" * MAX_DOCUMENT_BYTES + b'"}'
+    assert parse_result_document(CONTRACT, "sample-masks", padded) is None
+    assert parse_result_document(CONTRACT, "sample-masks", b"not json") is None
+    assert parse_result_document(CONTRACT, "sample-masks", b'{"type":"sample-masks","version":1,"classes":["a"],"items":NaN}') is None
+
+
+def test_the_builder_refuses_what_the_parser_would():
+    with pytest.raises(ValueError, match="sample masks hold"):
+        sample_masks_document(["person"], [_item(1, [_detection(classId=3)])])
+    with pytest.raises(ValueError, match="sample masks hold"):
+        sample_masks_document(["person"], [_item(1), _item(1)])
+    with pytest.raises(ValueError, match="sample masks hold"):
+        sample_masks_document(["person"], [])
