@@ -26,7 +26,8 @@ _RUNNER_ID = re.compile(r"^[a-z][a-z0-9-]*$")
 # The kinds of model a family may train. Closed: a new one needs code, so it is a change here.
 TASKS = ("detect", "segment", "obb", "classify", "pose")
 WEIGHTS_SOURCES = ("framework", "catalog")
-# The dataset layouts core can build. A local copy until cvf_core.domain.dataset_views lands in this
+# The dataset layouts core can build. Kept here because dataset_views needs numpy, which the API does not
+# install; a test checks it equals dataset_views.LAYOUTS.
 KNOWN_LAYOUTS = ("yolo-boxes", "yolo-polygons", "coco-boxes")
 _TYPES = ("int", "float", "choice", "autoFloat")
 _AUTO = "auto"
