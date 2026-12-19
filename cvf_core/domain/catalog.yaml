@@ -30,7 +30,8 @@ tracking_models:
     sha256: 7402e0d864fa82708a20fbd15bc84245c2f26dff0eb43a4b5b93452deb34be69
     config: configs/sam2.1/sam2.1_hiera_t.yaml
 
-# YOLO base models available for fine-tuning in the training worker image.
+# YOLO base models available for fine-tuning in the training worker image. A model of a family that takes
+# 'weights: catalog' also carries weights: {file, url, sha256} (https url, pinned digest).
 training_models:
   - id: yolo26n
     name: yolo26n
@@ -50,3 +51,12 @@ training_models:
   - id: yolov8m
     name: yolov8m
     family: ultralytics.detect
+  - id: yolo26n-seg
+    name: yolo26n-seg
+    family: ultralytics.segment
+  - id: yolo26s-seg
+    name: yolo26s-seg
+    family: ultralytics.segment
+  - id: yolo26m-seg
+    name: yolo26m-seg
+    family: ultralytics.segment

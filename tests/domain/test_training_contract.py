@@ -1,8 +1,12 @@
+import json
 from pathlib import Path
 
 import pytest
+import yaml
+from detect_filter import contract_for_family
 
 from cvf_core.domain.training_contract import (
+    KNOWN_LAYOUTS,
     load_training_contract,
     parse_training_contract,
     resolve_parameters,
@@ -10,6 +14,7 @@ from cvf_core.domain.training_contract import (
 )
 
 DETECT = "ultralytics.detect"
+SEGMENT = "ultralytics.segment"
 CLASSIFY = "example.classify"
 TWO = (Path(__file__).with_name("training_contract_two_families.yaml")).read_text(encoding="utf-8")
 
@@ -33,20 +38,23 @@ def test_shipped_contract_is_consistent(contract):
     for preset in contract.presets:
         assert set(preset.values) <= supported
         assert validate_parameters(contract, DETECT, preset.values) == preset.values
-    assert {m.id for m in contract.metrics_for(DETECT)} == metric_ids
+    assert set(contract.metric_ids_for(DETECT)) == {
+        "trainBoxLoss", "valBoxLoss", "trainClsLoss", "valClsLoss", "precision", "recall", "map50", "map5095",
+    }
+    assert set(contract.metric_ids_for(SEGMENT)) == metric_ids
     for chart in contract.charts:
         names = list(chart.metrics) + [m for v in chart.views for m in v.metrics]
         assert names and set(names) <= metric_ids
     assert set(contract.tiles) <= metric_ids and contract.best in metric_ids
     assert contract.default_preset.id == "balanced"
-    assert contract.document_type_ids == ("metrics-series", "confusion-matrix", "sample-predictions")
+    assert contract.document_type_ids == ("metrics-series", "confusion-matrix", "sample-predictions", "sample-masks")
     legacy = {p.id: p.legacy_key for p in contract.parameters if p.legacy_key}
     assert legacy == {"epochs": "epochs", "batchSize": "batchSize", "imageSize": "imgsz"}
 
 
 def test_as_json_is_camel_case(contract):
     doc = contract.as_json()
-    assert set(doc) == {"version", "families", "parameters", "presets", "metrics", "best", "charts", "tiles", "documents"}
+    assert set(doc) == {"version", "tasks", "families", "parameters", "presets", "metrics", "best", "charts", "tiles", "documents"}
     image = next(p for p in doc["parameters"] if p["id"] == "imageSize")
     assert image["legacyKey"] == "imgsz" and image["step"] == 32
     assert next(p for p in doc["presets"] if p["id"] == "fast")["relativeTime"] == 0.4
@@ -178,3 +186,134 @@ def test_overfitting_chart_needs_train_and_validation_metrics():
                  "{id: loss, title: Loss, help: Falls., y: auto, overfitting: true, metrics: [loss]}")
     with pytest.raises(ValueError, match="overfitting"):
         parse_training_contract(text)
+
+
+# ---------------------------------------------------------------------------------------------
+# Tasks, layouts, runners, the segmentation family and the detection snapshot
+# ---------------------------------------------------------------------------------------------
+
+SNAPSHOT = Path(__file__).with_name("fixtures") / "detect_contract_snapshot.json"
+
+
+def test_detection_is_exactly_what_it_was_before_segmentation_joined(contract):
+    snapshot = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
+    assert contract_for_family(contract.as_json(), DETECT) == snapshot
+
+
+def test_the_segmentation_family_is_declared_in_full(contract):
+    family = contract.family(SEGMENT)
+    assert (family.task, family.layout, family.runner, family.weights) == ("segment", "yolo-polygons", "ultralytics", "framework")
+    assert family.licence is None and family.tier is None
+    assert family.best == "maskMap5095"
+    assert [(t.metric, t.label) for t in family.tiles] == [
+        ("maskMap5095", None), ("maskMap50", None), ("map5095", "Box mAP50-95"), ("precision", None), ("recall", None),
+    ]
+    detect = contract.family(DETECT)
+    assert (detect.task, detect.layout, detect.runner, detect.weights) == ("detect", "yolo-boxes", "ultralytics", "framework")
+    assert detect.best is None and detect.tiles is None
+    assert [t.id for t in contract.tasks] == ["detect", "segment"]
+    assert contract.family("nope") is None
+
+
+def test_segmentation_metrics_charts_and_presets(contract):
+    mask_only = {"maskPrecision", "maskRecall", "maskMap50", "maskMap5095", "trainSegLoss", "valSegLoss"}
+    assert set(contract.metric_ids_for(SEGMENT)) - set(contract.metric_ids_for(DETECT)) == mask_only
+    assert not mask_only & set(contract.metric_ids_for(DETECT))
+    assert contract.metric("maskMap5095").bands == (0.6, 0.4) and contract.metric("maskMap50").bands == (0.8, 0.6)
+    doc = contract.as_json()
+    loss = next(c for c in doc["charts"] if c["id"] == "loss")
+    assert [v["id"] for v in loss["views"]] == ["box", "mask", "cls"]
+    assert next(v for v in loss["views"] if v["id"] == "mask")["families"] == [SEGMENT]
+    assert "families" not in loss and "families" not in loss["views"][0]
+    assert [c["id"] for c in doc["charts"]] == ["loss", "precisionRecall", "accuracy", "maskAccuracy"]
+    assert doc["charts"][3]["families"] == [SEGMENT]
+    for preset in ("fast", "balanced", "best"):
+        resolved, _ = resolve_parameters(contract, SEGMENT, preset, None)
+        assert resolved["batchSize"] == 8
+        resolved, _ = resolve_parameters(contract, DETECT, preset, None)
+        assert resolved["batchSize"] == 16
+    assert validate_parameters(contract, SEGMENT, {"epochs": 5})["epochs"] == 5
+
+
+def test_as_json_serves_the_family_fields_and_tile_labels(contract):
+    doc = contract.as_json()
+    seg = next(f for f in doc["families"] if f["id"] == SEGMENT)
+    assert seg["task"] == "segment" and seg["layout"] == "yolo-polygons" and seg["runner"] == "ultralytics"
+    assert seg["weights"] == "framework" and seg["licence"] is None and seg["tier"] is None
+    assert seg["best"] == "maskMap5095" and {"metric": "map5095", "label": "Box mAP50-95"} in seg["tiles"]
+    detect = next(f for f in doc["families"] if f["id"] == DETECT)
+    assert "best" not in detect and "tiles" not in detect
+    assert [t["id"] for t in doc["tasks"]] == ["detect", "segment"]
+
+
+def _contract_text(change):
+    data = yaml.safe_load(TWO)
+    change(data)
+    return yaml.safe_dump(data)
+
+
+def _family(data, family=CLASSIFY):
+    return next(f for f in data["families"] if f["id"] == family)
+
+
+def _refuses(change, text):
+    with pytest.raises(ValueError, match=text):
+        parse_training_contract(_contract_text(change))
+
+
+def test_the_parser_refuses_an_unknown_task():
+    _refuses(lambda d: _family(d).update(task="teleport"), r"families\[1\] \(example.classify\).*unknown task 'teleport'")
+    _refuses(lambda d: d["tasks"].append({"id": "teleport", "label": "x", "help": "y"}), r"tasks\[2\] \(teleport\).*unknown task")
+
+
+def test_the_parser_refuses_a_layout_outside_the_registry():
+    assert set(KNOWN_LAYOUTS) == {"yolo-boxes", "yolo-polygons", "coco-boxes"}
+    _refuses(lambda d: _family(d).update(layout="folders"), r"example.classify.*layout 'folders' is not in the dataset-view registry")
+
+
+def test_the_parser_refuses_a_bad_runner_id_or_weights_source():
+    for bad in ("Ultra", "1runner", "has space", "", None):
+        _refuses(lambda d, bad=bad: _family(d).update(runner=bad), r"example.classify.*runner")
+    _refuses(lambda d: _family(d).update(weights="somewhere"), r"example.classify.*'weights'")
+    _refuses(lambda d: _family(d).update(tier=3), r"example.classify.*'tier'")
+
+
+def test_the_parser_refuses_a_best_or_tile_the_family_does_not_list():
+    # 'top1' exists, but only example.classify lists it.
+    _refuses(lambda d: _family(d, DETECT).update(best="nothing"), r"ultralytics.detect.*'best'.*unknown metric id 'nothing'")
+    _refuses(lambda d: _family(d, DETECT).update(best="top1"), r"ultralytics.detect.*'best'.*metric 'top1' is not listed by ultralytics.detect")
+    _refuses(lambda d: _family(d, DETECT).update(tiles=["nothing"]), r"tiles\[0\].*unknown metric id 'nothing'")
+    _refuses(lambda d: _family(d, DETECT).update(tiles=["loss", "top1"]), r"tiles\[1\].*metric 'top1' is not listed by ultralytics.detect")
+    _refuses(lambda d: _family(d, DETECT).update(tiles=[{"metric": "top1", "label": "x"}]), r"tiles\[0\].*not listed by ultralytics.detect")
+    _refuses(lambda d: _family(d, DETECT).update(tiles=[{"metric": "loss"}]), r"a tile is a metric id or")
+    _refuses(lambda d: _family(d).update(tiles=[]), r"'tiles' must be a non-empty list")
+    _refuses(lambda d: _family(d).update(tiles=["top1", "top1"]), r"names a metric twice")
+
+
+def test_a_family_may_name_its_own_best_and_tiles():
+    def change(d):
+        _family(d).update(best="top1", tiles=["top1", {"metric": "loss", "label": "Error"}])
+
+    family = parse_training_contract(_contract_text(change)).family(CLASSIFY)
+    assert family.best == "top1"
+    assert [(t.metric, t.label) for t in family.tiles] == [("top1", None), ("loss", "Error")]
+
+
+def test_the_parser_refuses_a_chart_family_that_does_not_exist():
+    _refuses(lambda d: d["charts"][0].update(families=["example.ghost"]), r"charts\[0\].*unknown family id 'example.ghost'")
+    _refuses(lambda d: d["charts"][0].update(families=[]), r"charts\[0\].*non-empty list")
+
+
+def test_the_shipped_contract_refuses_a_view_family_that_does_not_exist(contract):
+    text = (Path(__file__).parents[2] / "cvf_core/domain/training_contract.yaml").read_text(encoding="utf-8")
+    broken = text.replace("families: [ultralytics.segment]}\n      - {id: cls", "families: [ultralytics.ghost]}\n      - {id: cls")
+    assert broken != text
+    with pytest.raises(ValueError, match="view mask.*unknown family id 'ultralytics.ghost'"):
+        parse_training_contract(broken)
+
+
+def test_known_layouts_match_the_dataset_view_registry():
+    from cvf_core.domain import dataset_views
+    from cvf_core.domain.training_contract import KNOWN_LAYOUTS
+
+    assert tuple(KNOWN_LAYOUTS) == tuple(dataset_views.LAYOUTS)

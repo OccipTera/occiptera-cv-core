@@ -1,0 +1,300 @@
+{
+  "best": "map5095",
+  "charts": [
+    {
+      "help": "How wrong the model still is. Both lines should fall and level off.",
+      "id": "loss",
+      "overfitting": true,
+      "title": "Loss",
+      "views": [
+        {
+          "id": "box",
+          "label": "Box position",
+          "metrics": [
+            "trainBoxLoss",
+            "valBoxLoss"
+          ]
+        },
+        {
+          "id": "cls",
+          "label": "Class name",
+          "metrics": [
+            "trainClsLoss",
+            "valClsLoss"
+          ]
+        }
+      ],
+      "y": "auto"
+    },
+    {
+      "help": "How many of its reports are real (precision) and how many real objects it finds (recall). Both should climb toward 1 and settle.",
+      "id": "precisionRecall",
+      "metrics": [
+        "precision",
+        "recall"
+      ],
+      "overfitting": false,
+      "title": "Precision and recall",
+      "y": [
+        0,
+        1
+      ]
+    },
+    {
+      "help": "Overall accuracy after each epoch. Higher is better, and mAP50-95 is always the lower, stricter line.",
+      "id": "accuracy",
+      "metrics": [
+        "map50",
+        "map5095"
+      ],
+      "overfitting": false,
+      "title": "Accuracy (mAP)",
+      "y": [
+        0,
+        1
+      ]
+    }
+  ],
+  "documents": [
+    {
+      "help": "Every metric after every epoch.",
+      "id": "metrics-series",
+      "title": "Training history"
+    },
+    {
+      "help": "For each real class, how often the model called it each class. Rows are the true class, columns what the model said; \"background\" holds missed objects and false alarms. It counts every guess the model made, even very unsure ones (down to 0.1% confidence), so it shows many more false alarms than the Precision score, which is measured where the model does best.",
+      "id": "confusion-matrix",
+      "title": "Confusion matrix"
+    },
+    {
+      "help": "Frames the model did not train on, with the boxes it is at least 25% sure of.",
+      "id": "sample-predictions",
+      "title": "Sample predictions"
+    }
+  ],
+  "family": {
+    "help": "Finds and boxes objects of the classes you labelled, in every frame.",
+    "id": "ultralytics.detect",
+    "label": "Object detection (YOLO)"
+  },
+  "metrics": [
+    {
+      "better": "lower",
+      "help": "How wrong the box positions still are on the training frames. Lower is better.",
+      "id": "trainBoxLoss",
+      "label": "Training",
+      "quantity": "box",
+      "split": "train",
+      "unit": "loss"
+    },
+    {
+      "better": "lower",
+      "help": "How wrong the box positions are on frames the model does not train on. Lower is better.",
+      "id": "valBoxLoss",
+      "label": "Validation",
+      "quantity": "box",
+      "split": "val",
+      "unit": "loss"
+    },
+    {
+      "better": "lower",
+      "help": "How often the class name is still wrong on the training frames. Lower is better.",
+      "id": "trainClsLoss",
+      "label": "Training",
+      "quantity": "cls",
+      "split": "train",
+      "unit": "loss"
+    },
+    {
+      "better": "lower",
+      "help": "How often the class name is wrong on frames the model does not train on. Lower is better.",
+      "id": "valClsLoss",
+      "label": "Validation",
+      "quantity": "cls",
+      "split": "val",
+      "unit": "loss"
+    },
+    {
+      "bands": {
+        "fair": 0.6,
+        "good": 0.8
+      },
+      "better": "higher",
+      "help": "Of the objects it reports, how many are real.",
+      "id": "precision",
+      "label": "Precision",
+      "unit": "ratio"
+    },
+    {
+      "bands": {
+        "fair": 0.6,
+        "good": 0.8
+      },
+      "better": "higher",
+      "help": "Of the real objects, how many it finds.",
+      "id": "recall",
+      "label": "Recall",
+      "unit": "ratio"
+    },
+    {
+      "bands": {
+        "fair": 0.6,
+        "good": 0.8
+      },
+      "better": "higher",
+      "help": "Overall accuracy when a box only roughly needs to match.",
+      "id": "map50",
+      "label": "mAP50",
+      "unit": "ratio"
+    },
+    {
+      "bands": {
+        "fair": 0.4,
+        "good": 0.6
+      },
+      "better": "higher",
+      "help": "Overall accuracy when boxes must match tightly; the strictest score.",
+      "id": "map5095",
+      "label": "mAP50-95",
+      "unit": "ratio"
+    }
+  ],
+  "parameters": [
+    {
+      "advanced": false,
+      "default": 50,
+      "help": "How many times the model studies every training frame. More can help, but takes longer.",
+      "id": "epochs",
+      "label": "Epochs",
+      "legacyKey": "epochs",
+      "max": 1000,
+      "min": 1,
+      "step": 1,
+      "type": "int"
+    },
+    {
+      "advanced": false,
+      "default": 16,
+      "help": "How many frames it studies at once. Lower it if training runs out of GPU memory.",
+      "id": "batchSize",
+      "label": "Batch size",
+      "legacyKey": "batchSize",
+      "max": 256,
+      "min": 1,
+      "step": 1,
+      "type": "int"
+    },
+    {
+      "advanced": false,
+      "default": 640,
+      "help": "Frames are resized to this width before training. Larger finds small objects better but is slower.",
+      "id": "imageSize",
+      "label": "Image size",
+      "legacyKey": "imgsz",
+      "max": 2048,
+      "min": 32,
+      "step": 32,
+      "type": "int"
+    },
+    {
+      "advanced": true,
+      "default": "auto",
+      "help": "How big each learning step is. Automatic picks a good value for your dataset.",
+      "id": "learningRate",
+      "label": "Learning rate",
+      "max": 0.1,
+      "min": 0.0001,
+      "type": "autoFloat"
+    },
+    {
+      "advanced": true,
+      "choices": [
+        {
+          "id": "off",
+          "label": "Off"
+        },
+        {
+          "id": "light",
+          "label": "Light"
+        },
+        {
+          "id": "standard",
+          "label": "Standard"
+        },
+        {
+          "id": "strong",
+          "label": "Strong"
+        }
+      ],
+      "default": "standard",
+      "help": "Small random changes to frames (colour, flips, zoom) so the model copes with new footage.",
+      "id": "augmentation",
+      "label": "Augmentation",
+      "type": "choice"
+    },
+    {
+      "advanced": true,
+      "default": null,
+      "help": "Stops when accuracy has not improved for this many epochs, so a run does not waste time. 0 turns it off.",
+      "id": "patience",
+      "label": "Early stopping",
+      "max": 300,
+      "min": 0,
+      "step": 1,
+      "type": "int"
+    }
+  ],
+  "presets": [
+    {
+      "default": false,
+      "help": "A quick first try, to see whether the data works.",
+      "id": "fast",
+      "label": "Fast",
+      "relativeTime": 0.4,
+      "values": {
+        "augmentation": "light",
+        "batchSize": 16,
+        "epochs": 20,
+        "imageSize": 640,
+        "learningRate": "auto",
+        "patience": 10
+      }
+    },
+    {
+      "default": true,
+      "help": "A good result for most datasets. Today's default length.",
+      "id": "balanced",
+      "label": "Balanced",
+      "relativeTime": 1,
+      "values": {
+        "augmentation": "standard",
+        "batchSize": 16,
+        "epochs": 50,
+        "imageSize": 640,
+        "learningRate": "auto",
+        "patience": 20
+      }
+    },
+    {
+      "default": false,
+      "help": "The most thorough run, for a model you will use; stops early when it stops improving.",
+      "id": "best",
+      "label": "Best",
+      "relativeTime": 3,
+      "values": {
+        "augmentation": "strong",
+        "batchSize": 16,
+        "epochs": 150,
+        "imageSize": 640,
+        "learningRate": "auto",
+        "patience": 40
+      }
+    }
+  ],
+  "tiles": [
+    "map50",
+    "map5095",
+    "precision",
+    "recall"
+  ]
+}

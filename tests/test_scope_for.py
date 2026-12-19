@@ -135,3 +135,25 @@ def test_the_scope_is_pure():
     second = scope_for(JobKind.TRACKING_RUN, dict(request), "1001", "a1")
     assert first.allows("videos", "1001/abc.mp4", "read") == second.allows("videos", "1001/abc.mp4", "read")
     assert first.allows("datasets", "1001/objects.json", "write") == second.allows("datasets", "1001/objects.json", "write")
+
+
+def test_training_scope_reads_masks_only_when_the_request_asks_for_them():
+    request = {
+        "dataset_job_id": "1001",
+        "version_prefix": "1001/dsv_20261125000000/",
+        "source_video": {"key": "1001/abc.mp4"},
+    }
+    plain = scope_for(JobKind.TRAINING_RUN, request, "3003", "a3")
+    assert not plain.allows("dataset-versions", "1001/dsv_20261125000000/masks/000000_obj1.png", "read")
+
+    wanted = scope_for(JobKind.TRAINING_RUN, {**request, "dataset_masks": "masks/"}, "3003", "a3")
+    assert wanted.allows("dataset-versions", "1001/dsv_20261125000000/masks/000000_obj1.png", "read")
+    assert wanted.allows("dataset-versions", "1001/dsv_20261125000000/labels/000000.txt", "read")
+    # Read only, and only this run's own version.
+    assert not wanted.allows("dataset-versions", "1001/dsv_20261125000000/masks/000000_obj1.png", "write")
+    assert not wanted.allows("dataset-versions", "1002/dsv_20261125000000/masks/000000_obj1.png", "read")
+    assert not wanted.allows("dataset-versions", "1001/dsv_20261125000000/objects.json.bak", "read")
+    assert not wanted.allows("datasets", "1001/masks/000001_obj1.png", "read")
+
+    not_text = scope_for(JobKind.TRAINING_RUN, {**request, "dataset_masks": True}, "3003", "a3")
+    assert not not_text.allows("dataset-versions", "1001/dsv_20261125000000/masks/000000_obj1.png", "read")
