@@ -28,7 +28,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-test = ["pytest", "ruff"]
+test = ["pytest", "ruff", "opencv-python-headless"]
+geometry = ["opencv-python-headless"]
 
 [tool.setuptools.packages.find]
 include = ["cvf_core*"]
