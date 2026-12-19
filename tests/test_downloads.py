@@ -5,7 +5,13 @@ import io
 
 import pytest
 
-from cvf_core.downloads import DownloadError, DownloadRefused, DownloadTransportError, ensure_file, file_sha256
+from cvf_core.downloads import (
+    DownloadError,
+    DownloadRefused,
+    DownloadTransportError,
+    ensure_file,
+    file_sha256,
+)
 
 PAYLOAD = b"not a real model" * 1000
 DIGEST = hashlib.sha256(PAYLOAD).hexdigest()
