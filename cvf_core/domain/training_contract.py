@@ -30,6 +30,8 @@ WEIGHTS_SOURCES = ("framework", "catalog")
 # install; a test checks it equals dataset_views.LAYOUTS.
 KNOWN_LAYOUTS = ("yolo-boxes", "yolo-polygons", "coco-boxes")
 _TYPES = ("int", "float", "choice", "autoFloat")
+# The minutes a family may cap a run at: 10 to 2880 (two days).
+_MAX_RUN_MINUTES = (10, 2880)
 _AUTO = "auto"
 _WHERE = "training_contract.yaml"
 
@@ -62,6 +64,7 @@ class Family:
     tier: str | None = None
     best: str | None = None  # replaces the contract's 'best' for this family
     tiles: tuple[Tile, ...] | None = None  # replaces the contract's 'tiles' for this family
+    max_run_minutes: int | None = None  # caps a run of this family; None: no cap of its own
 
 
 @dataclass(frozen=True)
@@ -223,6 +226,8 @@ def _family_json(f: Family) -> dict[str, Any]:
         out["best"] = f.best
     if f.tiles is not None:
         out["tiles"] = [t.metric if t.label is None else {"metric": t.metric, "label": t.label} for t in f.tiles]
+    if f.max_run_minutes is not None:
+        out["maxRunMinutes"] = f.max_run_minutes
     return out
 
 
@@ -579,7 +584,18 @@ def _family(entry: dict[str, Any], index: int, tasks: set[str]) -> Family:
     return Family(
         id=entry["id"], label=_text(entry, "label", where), help=_text(entry, "help", where), task=task,
         layout=layout, runner=runner, weights=weights, licence=entry.get("licence"), tier=entry.get("tier"),
+        max_run_minutes=_max_run_minutes(entry, where),
     )
+
+
+def _max_run_minutes(entry: dict[str, Any], where: str) -> int | None:
+    """The optional 'maxRunMinutes': a whole number of minutes from 10 to 2880, or None when absent."""
+    if "maxRunMinutes" not in entry:
+        return None
+    value = entry["maxRunMinutes"]
+    if isinstance(value, bool) or not isinstance(value, int) or not _MAX_RUN_MINUTES[0] <= value <= _MAX_RUN_MINUTES[1]:
+        raise ValueError(f"{where}: 'maxRunMinutes' must be a whole number from 10 to 2880")
+    return value
 
 
 def _family_choices(family: Family, entry: dict[str, Any], index: int, metrics: dict[str, Metric]) -> Family:

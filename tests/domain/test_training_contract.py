@@ -299,6 +299,33 @@ def test_a_family_may_name_its_own_best_and_tiles():
     assert [(t.metric, t.label) for t in family.tiles] == [("top1", None), ("loss", "Error")]
 
 
+def test_a_family_may_declare_an_optional_max_run_minutes():
+    text = _contract_text(lambda d: _family(d).update(maxRunMinutes=600))
+    assert parse_training_contract(text).family(CLASSIFY).max_run_minutes == 600
+    served = next(f for f in parse_training_contract(text).as_json()["families"] if f["id"] == CLASSIFY)
+    assert served["maxRunMinutes"] == 600
+
+
+def test_max_run_minutes_is_absent_when_the_family_does_not_declare_it(contract, two):
+    assert contract.family(DETECT).max_run_minutes is None
+    assert two.family(CLASSIFY).max_run_minutes is None
+    assert "maxRunMinutes" not in next(f for f in contract.as_json()["families"] if f["id"] == DETECT)
+    assert "maxRunMinutes" not in next(f for f in two.as_json()["families"] if f["id"] == CLASSIFY)
+
+
+@pytest.mark.parametrize("minutes", [10, 600, 2880])
+def test_max_run_minutes_accepts_10_to_2880(minutes):
+    text = _contract_text(lambda d: _family(d).update(maxRunMinutes=minutes))
+    assert parse_training_contract(text).family(CLASSIFY).max_run_minutes == minutes
+
+
+@pytest.mark.parametrize("minutes", [0, 9, 2881, True, "600", 12.5])
+def test_max_run_minutes_refuses_anything_that_is_not_a_whole_number_in_range(minutes):
+    text = _contract_text(lambda d: _family(d).update(maxRunMinutes=minutes))
+    with pytest.raises(ValueError, match=r"example.classify.*'maxRunMinutes' must be a whole number from 10 to 2880"):
+        parse_training_contract(text)
+
+
 def test_the_parser_refuses_a_chart_family_that_does_not_exist():
     _refuses(lambda d: d["charts"][0].update(families=["example.ghost"]), r"charts\[0\].*unknown family id 'example.ghost'")
     _refuses(lambda d: d["charts"][0].update(families=[]), r"charts\[0\].*non-empty list")
