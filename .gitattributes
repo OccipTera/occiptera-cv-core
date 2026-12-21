@@ -1,1 +1,2 @@
 *.sh text eol=lf
+cvf_core/domain/licences/*.txt -text
