@@ -11,7 +11,16 @@
 # the runner that trains it (a runner id the training worker registers) and where its base weights come
 # from ('framework': the library fetches them; 'catalog': every catalogue model of the family pins a file).
 # 'best' and 'tiles' are optional per family and replace the global ones below; a tile is a metric id or
-# {metric, label} (the label replaces the metric's own on that tile). 'licence' and 'tier' are not set yet.
+# {metric, label} (the label replaces the metric's own on that tile).
+#
+# 'licence' and 'tier' say what a family's models are released under and who may use them. 'tier' is 'free'
+# or 'licensed' (missing or null reads as 'free'; a 'licensed' family is hidden until the account is
+# entitled). 'licence' is null ('not recorded') or a mapping: code and weights (an SPDX id, LicenseRef-<name>
+# or NOASSERTION when sources disagree), commercialHostedUse (a 'hostedUse' id), obligations (ids from the
+# 'obligations' vocabulary below), texts (ids of the files in cvf_core/domain/licences/, verbatim), source
+# (the vendor's https page), checkedOn (the date the terms were last read there) and an optional warning.
+# These are a summary to help a user choose, not legal advice. A base model in catalog.yaml may override
+# single keys. Checked by cvf_core/domain/licences.py.
 version: 1
 
 # The kinds of model, in the order the model picker shows them. Closed: a new kind needs code.
@@ -31,8 +40,19 @@ families:
     layout: yolo-boxes
     runner: ultralytics
     weights: framework
-    licence: null
-    tier: null
+    tier: free
+    licence:
+      code: AGPL-3.0-only
+      weights: AGPL-3.0-only
+      commercialHostedUse: needs-agreement
+      obligations: [include-licence-text, keep-notices, share-source-over-network, same-licence, state-changes]
+      texts: [AGPL-3.0-only]
+      source: https://www.ultralytics.com/licensing
+      checkedOn: 2026-12-21
+      warning: >-
+        A model trained with this family is covered by AGPL-3.0. If you offer it to others, including through an app
+        or an API, you must share the complete source code of that service under AGPL-3.0, or hold an Enterprise
+        Licence from Ultralytics.
   - id: ultralytics.segment
     label: Instance segmentation (YOLO)
     help: Finds each object of the classes you labelled and outlines its exact shape, in every frame.
@@ -40,8 +60,19 @@ families:
     layout: yolo-polygons
     runner: ultralytics
     weights: framework
-    licence: null
-    tier: null
+    tier: free
+    licence:
+      code: AGPL-3.0-only
+      weights: AGPL-3.0-only
+      commercialHostedUse: needs-agreement
+      obligations: [include-licence-text, keep-notices, share-source-over-network, same-licence, state-changes]
+      texts: [AGPL-3.0-only]
+      source: https://www.ultralytics.com/licensing
+      checkedOn: 2026-12-21
+      warning: >-
+        A model trained with this family is covered by AGPL-3.0. If you offer it to others, including through an app
+        or an API, you must share the complete source code of that service under AGPL-3.0, or hold an Enterprise
+        Licence from Ultralytics.
     best: maskMap5095
     tiles:
       - maskMap5095
@@ -49,6 +80,41 @@ families:
       - {metric: map5095, label: Box mAP50-95}
       - precision
       - recall
+
+# What a licence asks of you, in plain words. Closed: a new obligation needs code (cvf_core/domain/licences.py).
+obligations:
+  - id: include-licence-text
+    label: Include the licence text
+    help: Give the full licence text to anyone you pass the model or its code on to.
+  - id: keep-notices
+    label: Keep copyright notices
+    help: Leave the copyright and licence notices in place.
+  - id: share-source-over-network
+    label: Share your source if you offer it as a service
+    help: If people use the model through an app or an API, you must offer them the complete source code of that service.
+  - id: same-licence
+    label: Share under the same licence
+    help: Anything built on the model must be released under the same licence.
+  - id: state-changes
+    label: State your changes
+    help: Say clearly what you changed and when.
+  - id: attribution
+    label: Credit the author
+    help: Name the author as the licence asks.
+  - id: non-commercial-only
+    label: Non-commercial use only
+    help: The model may not be used to make money.
+
+# The answer to 'may I use it commercially as a hosted service?', in plain words. Closed, like 'obligations'.
+hostedUse:
+  - id: "yes"
+    label: Commercial hosted use is allowed
+  - id: "no"
+    label: Commercial hosted use is not allowed
+  - id: needs-agreement
+    label: Commercial hosted use needs an agreement with the vendor
+  - id: unknown
+    label: Not known, so check the vendor's terms
 
 # 'default' is what the framework does when the value is left out (null: its own choice). Parameters marked
 # 'advanced' are shown in a closed Advanced section. 'legacyKey' is the key older workers read.

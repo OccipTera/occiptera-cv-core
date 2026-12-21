@@ -54,7 +54,7 @@ def test_shipped_contract_is_consistent(contract):
 
 def test_as_json_is_camel_case(contract):
     doc = contract.as_json()
-    assert set(doc) == {"version", "tasks", "families", "parameters", "presets", "metrics", "best", "charts", "tiles", "documents"}
+    assert set(doc) == {"version", "tasks", "families", "parameters", "presets", "metrics", "best", "charts", "tiles", "documents", "obligations", "hostedUse"}
     image = next(p for p in doc["parameters"] if p["id"] == "imageSize")
     assert image["legacyKey"] == "imgsz" and image["step"] == 32
     assert next(p for p in doc["presets"] if p["id"] == "fast")["relativeTime"] == 0.4
@@ -203,7 +203,7 @@ def test_detection_is_exactly_what_it_was_before_segmentation_joined(contract):
 def test_the_segmentation_family_is_declared_in_full(contract):
     family = contract.family(SEGMENT)
     assert (family.task, family.layout, family.runner, family.weights) == ("segment", "yolo-polygons", "ultralytics", "framework")
-    assert family.licence is None and family.tier is None
+    assert family.licence is not None and family.licence.code == "AGPL-3.0-only" and family.tier == "free"
     assert family.best == "maskMap5095"
     assert [(t.metric, t.label) for t in family.tiles] == [
         ("maskMap5095", None), ("maskMap50", None), ("map5095", "Box mAP50-95"), ("precision", None), ("recall", None),
@@ -239,7 +239,7 @@ def test_as_json_serves_the_family_fields_and_tile_labels(contract):
     doc = contract.as_json()
     seg = next(f for f in doc["families"] if f["id"] == SEGMENT)
     assert seg["task"] == "segment" and seg["layout"] == "yolo-polygons" and seg["runner"] == "ultralytics"
-    assert seg["weights"] == "framework" and seg["licence"] is None and seg["tier"] is None
+    assert seg["weights"] == "framework" and seg["licence"]["code"] == "AGPL-3.0-only" and seg["tier"] == "free"
     assert seg["best"] == "maskMap5095" and {"metric": "map5095", "label": "Box mAP50-95"} in seg["tiles"]
     detect = next(f for f in doc["families"] if f["id"] == DETECT)
     assert "best" not in detect and "tiles" not in detect

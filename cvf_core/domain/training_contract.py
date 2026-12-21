@@ -18,6 +18,15 @@ from typing import Any
 
 import yaml
 
+from cvf_core.domain.licences import (
+    HOSTED_USE,
+    OBLIGATIONS,
+    Licence,
+    licence_json,
+    parse_licence,
+    parse_tier,
+)
+
 TRAINING_CONTRACT_PATH = Path(__file__).with_name("training_contract.yaml")
 DEFAULT_FAMILY = "ultralytics.detect"
 
@@ -60,11 +69,20 @@ class Family:
     layout: str = "yolo-boxes"
     runner: str = "ultralytics"
     weights: str = "framework"  # 'framework' or 'catalog'
-    licence: str | None = None
-    tier: str | None = None
+    licence: Licence | None = None  # None: not recorded
+    tier: str = "free"  # 'free' or 'licensed'
     best: str | None = None  # replaces the contract's 'best' for this family
     tiles: tuple[Tile, ...] | None = None  # replaces the contract's 'tiles' for this family
     max_run_minutes: int | None = None  # caps a run of this family; None: no cap of its own
+
+
+@dataclass(frozen=True)
+class Vocabulary:
+    """One word of a closed vocabulary (a licence obligation, a hosted-use answer) with its plain text."""
+
+    id: str
+    label: str
+    help: str | None = None
 
 
 @dataclass(frozen=True)
@@ -152,6 +170,8 @@ class TrainingContract:
     charts: tuple[Chart, ...]
     tiles: tuple[str, ...]
     documents: tuple[DocumentType, ...]
+    obligations: tuple[Vocabulary, ...] = ()
+    hosted_use: tuple[Vocabulary, ...] = ()
 
     def family(self, family_id: str) -> Family | None:
         """The family with its task, layout, runner, weights source, tiles and best; None when unknown."""
@@ -214,13 +234,16 @@ class TrainingContract:
             "charts": [_chart_json(c) for c in self.charts],
             "tiles": list(self.tiles),
             "documents": [{"id": d.id, "title": d.title, "help": d.help} for d in self.documents],
+            "obligations": [{"id": o.id, "label": o.label, "help": o.help} for o in self.obligations],
+            "hostedUse": [{"id": h.id, "label": h.label} for h in self.hosted_use],
         }
 
 
 def _family_json(f: Family) -> dict[str, Any]:
     out: dict[str, Any] = {
         "id": f.id, "label": f.label, "help": f.help, "task": f.task, "layout": f.layout,
-        "runner": f.runner, "weights": f.weights, "licence": f.licence, "tier": f.tier,
+        "runner": f.runner, "weights": f.weights,
+        "licence": licence_json(f.licence) if f.licence else None, "tier": f.tier,
     }
     if f.best is not None:
         out["best"] = f.best
@@ -578,14 +601,29 @@ def _family(entry: dict[str, Any], index: int, tasks: set[str]) -> Family:
     weights = entry.get("weights")
     if weights not in WEIGHTS_SOURCES:
         raise ValueError(f"{where}: 'weights' must be one of {', '.join(WEIGHTS_SOURCES)}")
-    for key in ("licence", "tier"):
-        if entry.get(key) is not None and not isinstance(entry[key], str):
-            raise ValueError(f"{where}: '{key}' must be text or null")
+    licence = parse_licence(entry.get("licence"), where)
+    tier = parse_tier(entry.get("tier"), where)
     return Family(
         id=entry["id"], label=_text(entry, "label", where), help=_text(entry, "help", where), task=task,
-        layout=layout, runner=runner, weights=weights, licence=entry.get("licence"), tier=entry.get("tier"),
+        layout=layout, runner=runner, weights=weights, licence=licence, tier=tier,
         max_run_minutes=_max_run_minutes(entry, where),
     )
+
+
+def _vocabulary(raw: Any, section: str, closed: tuple[str, ...], with_help: bool) -> tuple[Vocabulary, ...]:
+    """The optional closed vocabulary ``section``: each id is one of ``closed``, with its plain text."""
+    if raw is None:
+        return ()
+    if not isinstance(raw, list):
+        raise ValueError(f"{_WHERE}: '{section}' must be a list")
+    rows = _entries(raw, section)
+    out = []
+    for index, row in enumerate(rows):
+        where = f"{_WHERE}: {section}[{index}] ({row['id']})"
+        if row["id"] not in closed:
+            raise ValueError(f"{where}: unknown id; the ids are {', '.join(closed)}")
+        out.append(Vocabulary(row["id"], _text(row, "label", where), _text(row, "help", where) if with_help else None))
+    return tuple(out)
 
 
 def _max_run_minutes(entry: dict[str, Any], where: str) -> int | None:
@@ -679,9 +717,21 @@ def parse_training_contract(text: str) -> TrainingContract:
         DocumentType(e["id"], _text(e, "title", f"{_WHERE}: documents[{i}]"), _text(e, "help", f"{_WHERE}: documents[{i}]"))
         for i, e in enumerate(_entries(data.get("documents"), "documents"))
     )
+    obligations = _vocabulary(data.get("obligations"), "obligations", OBLIGATIONS, True)
+    hosted_use = _vocabulary(data.get("hostedUse"), "hostedUse", HOSTED_USE, False)
+    for family in families:
+        if family.licence is None:
+            continue
+        said = {o.id for o in obligations}
+        for needed in family.licence.obligations:
+            if needed not in said:
+                raise ValueError(f"{_WHERE}: family {family.id}: obligation {needed!r} has no text under 'obligations'")
+        if family.licence.commercial_hosted_use not in {h.id for h in hosted_use}:
+            raise ValueError(f"{_WHERE}: family {family.id}: hosted use has no text under 'hostedUse'")
     return TrainingContract(
         version=1, tasks=tasks, families=families, parameters=parameters, presets=presets, metrics=metrics, best=best,
         charts=charts, tiles=tiles, documents=documents,
+        obligations=obligations, hosted_use=hosted_use,
     )
 
 

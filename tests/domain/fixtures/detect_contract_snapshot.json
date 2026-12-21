@@ -75,8 +75,45 @@
   "family": {
     "help": "Finds and boxes objects of the classes you labelled, in every frame.",
     "id": "ultralytics.detect",
-    "label": "Object detection (YOLO)"
+    "label": "Object detection (YOLO)",
+    "licence": {
+      "checkedOn": "2026-12-21",
+      "code": "AGPL-3.0-only",
+      "commercialHostedUse": "needs-agreement",
+      "obligations": [
+        "include-licence-text",
+        "keep-notices",
+        "share-source-over-network",
+        "same-licence",
+        "state-changes"
+      ],
+      "source": "https://www.ultralytics.com/licensing",
+      "texts": [
+        "AGPL-3.0-only"
+      ],
+      "warning": "A model trained with this family is covered by AGPL-3.0. If you offer it to others, including through an app or an API, you must share the complete source code of that service under AGPL-3.0, or hold an Enterprise Licence from Ultralytics.",
+      "weights": "AGPL-3.0-only"
+    },
+    "tier": "free"
   },
+  "hostedUse": [
+    {
+      "id": "yes",
+      "label": "Commercial hosted use is allowed"
+    },
+    {
+      "id": "no",
+      "label": "Commercial hosted use is not allowed"
+    },
+    {
+      "id": "needs-agreement",
+      "label": "Commercial hosted use needs an agreement with the vendor"
+    },
+    {
+      "id": "unknown",
+      "label": "Not known, so check the vendor's terms"
+    }
+  ],
   "metrics": [
     {
       "better": "lower",
@@ -157,6 +194,43 @@
       "id": "map5095",
       "label": "mAP50-95",
       "unit": "ratio"
+    }
+  ],
+  "obligations": [
+    {
+      "help": "Give the full licence text to anyone you pass the model or its code on to.",
+      "id": "include-licence-text",
+      "label": "Include the licence text"
+    },
+    {
+      "help": "Leave the copyright and licence notices in place.",
+      "id": "keep-notices",
+      "label": "Keep copyright notices"
+    },
+    {
+      "help": "If people use the model through an app or an API, you must offer them the complete source code of that service.",
+      "id": "share-source-over-network",
+      "label": "Share your source if you offer it as a service"
+    },
+    {
+      "help": "Anything built on the model must be released under the same licence.",
+      "id": "same-licence",
+      "label": "Share under the same licence"
+    },
+    {
+      "help": "Say clearly what you changed and when.",
+      "id": "state-changes",
+      "label": "State your changes"
+    },
+    {
+      "help": "Name the author as the licence asks.",
+      "id": "attribution",
+      "label": "Credit the author"
+    },
+    {
+      "help": "The model may not be used to make money.",
+      "id": "non-commercial-only",
+      "label": "Non-commercial use only"
     }
   ],
   "parameters": [
