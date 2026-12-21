@@ -111,7 +111,7 @@ def test_a_source_of_exactly_300_characters_loads():
 
 
 def test_a_future_or_malformed_checked_on_is_refused():
-    tomorrow = (date.today() + timedelta(days=1)).isoformat()
+    tomorrow = (date.today() + timedelta(days=5)).isoformat()
     _refused(lambda d: _licence(d).update(checkedOn=tomorrow), r"ultralytics.detect.*'checkedOn' must not be in the future")
     for bad in ("2026-13-01", "yesterday", "", None, 20261221):
         _refused(lambda d, bad=bad: _licence(d).update(checkedOn=bad), r"ultralytics.detect.*'checkedOn' must be a date")
@@ -304,7 +304,48 @@ def test_licence_files_are_stable_bytes():
     assert licence_files("yolo26n", "run-1") == licence_files("yolo26n", "run-1")
 
 
-def test_the_package_data_lists_the_licence_texts_and_the_version():
+def test_a_built_wheel_carries_the_licence_texts(tmp_path):
+    pytest.importorskip("build")
+    import subprocess
+    import sys
+    import zipfile
+
     root = Path(__file__).parents[2]
-    text = (root / "pyproject.toml").read_text(encoding="utf-8")
-    assert '"licences/*.txt"' in text and 'version = "0.10.0"' in text
+    done = subprocess.run([sys.executable, "-m", "build", "--wheel", "--outdir", str(tmp_path), str(root)], capture_output=True)
+    assert done.returncode == 0, done.stderr.decode(errors="replace")[-500:]
+    wheel = next(tmp_path.glob("*.whl"))
+    with zipfile.ZipFile(wheel) as z:
+        assert hashlib.sha256(z.read("cvf_core/domain/licences/AGPL-3.0-only.txt")).hexdigest() == AGPL_SHA256
+    assert "-0.10.0-" in wheel.name
+
+
+def test_a_trailing_newline_or_hidden_character_is_refused():
+    for key in ("code", "weights"):
+        _refused(lambda d, key=key: _licence(d).update({key: "MIT\n"}), rf"licence '{key}'")
+    _refused(lambda d: _licence(d).update(texts=["AGPL-3.0-only\n"]), r"licence text")
+    for bad in ("https://x.test/a\u200bb", "https://x.test/a\u2028b", "https://x.test/a\\b", "https://x.test:99999/a",
+                "https://x.test:abc/a", "https://-x.test/a", "https://x..test/a", "https://x_y.test/a", "https://\u00e9.test/a"):
+        _refused(lambda d, bad=bad: _licence(d).update(source=bad), r"licence 'source'")
+    for bad in ("a\u200bb", "a\u2028b", "a\u2029b"):
+        _refused(lambda d, bad=bad: _licence(d).update(warning=bad), r"'warning' must be plain text")
+    assert _contract(lambda d: _licence(d).update(source="https://x.test:8443/a?b=1#c")).family(DETECT).licence.source.endswith("#c")
+
+
+def test_checked_on_allows_one_day_of_slack_but_not_more():
+    tomorrow = (date.today() + timedelta(days=1)).isoformat()
+    assert _contract(lambda d: _licence(d).update(checkedOn=tomorrow)).family(DETECT).licence is not None
+    _refused(lambda d: _licence(d).update(checkedOn=(date.today() + timedelta(days=3)).isoformat()), r"must not be in the future")
+
+
+def test_an_override_whose_values_have_no_vocabulary_text_is_refused():
+    def without(d, section, gone):
+        d[section] = [e for e in d[section] if e["id"] != gone]
+
+    contract_text = yaml.safe_load(CONTRACT_TEXT)
+    without(contract_text, "obligations", "attribution")
+    without(contract_text, "hostedUse", "unknown")
+    contract = parse_training_contract(yaml.safe_dump(contract_text))
+    with pytest.raises(ValueError, match=r"training model 'm'.*obligation 'attribution' has no text"):
+        parse_catalog(CATALOG_HEAD + "  - {id: m, name: M, licence: {obligations: [attribution]}}\n", contract)
+    with pytest.raises(ValueError, match=r"training model 'm'.*hosted use has no text"):
+        parse_catalog(CATALOG_HEAD + "  - {id: m, name: M, licence: {commercialHostedUse: unknown}}\n", contract)

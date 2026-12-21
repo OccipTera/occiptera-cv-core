@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 import yaml
 
-from cvf_core.domain.licences import merge_licence, parse_tier
+from cvf_core.domain.licences import check_vocabulary, merge_licence, parse_tier
 
 if TYPE_CHECKING:
     from cvf_core.domain.training_contract import TrainingContract
@@ -181,7 +181,11 @@ def parse_catalog(text: str, contract: TrainingContract | None = None) -> Catalo
                 "so the model needs 'weights' with a file, an https url and a sha256"
             )
         if model.licence:
-            merge_licence(family.licence, model.licence, f"catalog.yaml: training model {model.id!r}")
+            where = f"catalog.yaml: training model {model.id!r}"
+            check_vocabulary(
+                merge_licence(family.licence, model.licence, where),
+                {o.id for o in contract.obligations}, {h.id for h in contract.hosted_use}, where,
+            )
     return Catalog(tracking_models=tracking, training_models=training)
 
 

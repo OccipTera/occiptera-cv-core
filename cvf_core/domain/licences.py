@@ -9,8 +9,9 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Any
@@ -28,8 +29,9 @@ TIERS = ("free", "licensed")
 
 _KEYS = ("code", "weights", "commercialHostedUse", "obligations", "texts", "source", "checkedOn")
 _OPTIONAL_KEYS = ("warning",)
-_SPDX = re.compile(r"^(NOASSERTION|LicenseRef-[A-Za-z0-9.-]+|[A-Za-z0-9][A-Za-z0-9.+-]{0,63})$")
-_TEXT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.+-]{0,63}$")
+_SPDX = re.compile(r"NOASSERTION|LicenseRef-[A-Za-z0-9.-]+|[A-Za-z0-9][A-Za-z0-9.+-]{0,63}")
+_TEXT_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9.+-]{0,63}")
+_HOST = re.compile(r"(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)*[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?")
 _MAX_SOURCE = 300
 _MAX_WARNING = 400
 
@@ -66,12 +68,13 @@ def bundled_texts() -> frozenset[str]:
 
 
 def _has_control(value: str) -> bool:
-    return any(ord(c) < 32 or ord(c) == 127 for c in value)
+    """True for a control, format, line-separator or paragraph-separator character (Cc, Cf, Zl, Zp)."""
+    return any(unicodedata.category(c) in ("Cc", "Cf", "Zl", "Zp") for c in value)
 
 
 def _spdx(raw: dict[str, Any], key: str, where: str) -> str:
     value = raw.get(key)
-    if not isinstance(value, str) or not _SPDX.match(value):
+    if not isinstance(value, str) or not _SPDX.fullmatch(value):
         raise ValueError(f"{where}: licence '{key}' must be an SPDX id, LicenseRef-<name> or NOASSERTION")
     return value
 
@@ -90,15 +93,15 @@ def _source(value: Any, where: str) -> str:
         raise ValueError(f"{where}: licence 'source' must be an https address")
     if len(value) > _MAX_SOURCE:
         raise ValueError(f"{where}: licence 'source' is longer than {_MAX_SOURCE} characters")
-    if any(c.isspace() for c in value) or _has_control(value):
-        raise ValueError(f"{where}: licence 'source' must not hold spaces or control characters")
+    if any(c.isspace() for c in value) or _has_control(value) or "\\" in value:
+        raise ValueError(f"{where}: licence 'source' must not hold spaces, backslashes or control characters")
     try:
         parsed = urlparse(value)
-        host, user, password = parsed.hostname, parsed.username, parsed.password
+        host, user, password, _port = parsed.hostname, parsed.username, parsed.password, parsed.port
     except ValueError:
         raise ValueError(f"{where}: licence 'source' is not a valid address") from None
-    if parsed.scheme != "https" or not host:
-        raise ValueError(f"{where}: licence 'source' must be an https address with a host name")
+    if parsed.scheme != "https" or not host or not _HOST.fullmatch(host) or len(host) > 253:
+        raise ValueError(f"{where}: licence 'source' must be an https address with a DNS host name")
     if user is not None or password is not None or "@" in parsed.netloc:
         raise ValueError(f"{where}: licence 'source' must not carry a user name or password")
     return value
@@ -115,7 +118,7 @@ def _checked_on(value: Any, where: str) -> date:
             parsed = None
     if parsed is None:
         raise ValueError(f"{where}: licence 'checkedOn' must be a date (YYYY-MM-DD)")
-    if parsed > date.today():
+    if parsed > date.today() + timedelta(days=1):  # a day of slack for time zones
         raise ValueError(f"{where}: licence 'checkedOn' must not be in the future")
     return parsed
 
@@ -144,7 +147,7 @@ def parse_licence(raw: Any, where: str) -> Licence | None:
     texts = _id_list(raw, "texts", where)
     available = bundled_texts()
     for text_id in texts:
-        if not _TEXT_ID.match(text_id):
+        if not _TEXT_ID.fullmatch(text_id):
             raise ValueError(f"{where}: licence text id {text_id!r} may use letters, digits and . + - only")
         if text_id not in available:
             raise ValueError(f"{where}: licence text {text_id!r} is not bundled in cvf_core/domain/licences")
@@ -228,3 +231,14 @@ def licence_files(model_id: str, run_id: str) -> dict[str, bytes]:
             raise ValueError(f"licence text {text_id!r} is not bundled")
         files[f"{text_id}.txt"] = (LICENCE_DIR / f"{text_id}.txt").read_bytes()
     return files
+
+
+def check_vocabulary(licence: Licence | None, obligation_ids: set[str], hosted_ids: set[str], where: str) -> None:
+    """Every obligation and the hosted-use answer of ``licence`` has plain text in the contract's vocabularies."""
+    if licence is None:
+        return
+    for needed in licence.obligations:
+        if needed not in obligation_ids:
+            raise ValueError(f"{where}: obligation {needed!r} has no text under 'obligations'")
+    if licence.commercial_hosted_use not in hosted_ids:
+        raise ValueError(f"{where}: hosted use has no text under 'hostedUse'")
