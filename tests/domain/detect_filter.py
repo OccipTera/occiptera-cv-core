@@ -37,7 +37,11 @@ def contract_for_family(doc: dict[str, Any], family: str) -> dict[str, Any]:
             "values": {k: v for k, v in values.items() if k in supported},
         })
     return {
-        "family": {"id": row["id"], "label": row["label"], "help": row["help"]},
+        "family": {
+            "id": row["id"], "label": row["label"], "help": row["help"], "licence": row["licence"], "tier": row["tier"],
+        },
+        "obligations": doc["obligations"],
+        "hostedUse": doc["hostedUse"],
         "parameters": [_plain(p) for p in params],
         "presets": presets,
         "metrics": [_plain(m) for m in doc["metrics"] if family in m["families"]],

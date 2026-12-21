@@ -14,6 +14,8 @@ from typing import TYPE_CHECKING, Any
 
 import yaml
 
+from cvf_core.domain.licences import check_vocabulary, merge_licence, parse_tier
+
 if TYPE_CHECKING:
     from cvf_core.domain.training_contract import TrainingContract
 
@@ -52,6 +54,10 @@ class TrainingModel:
     family: str = "ultralytics.detect"
     # Required for every model of a family whose contract entry says 'weights: catalog'.
     weights: ModelWeights | None = None
+    # 'licensed' hides the model until the account is entitled; 'free' (the default) needs nothing.
+    tier: str | None = None
+    # The licence keys (camelCase, as in the contract) that differ from the family's; checked when merged.
+    licence: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -128,6 +134,15 @@ def _weights(entry: dict[str, Any]) -> ModelWeights | None:
     return ModelWeights(name, _url(pinned), _sha256(pinned))
 
 
+def _licence_override(entry: dict[str, Any]) -> dict[str, Any] | None:
+    raw = entry.get("licence")
+    if raw is None:
+        return None
+    if not isinstance(raw, dict) or not raw:
+        raise ValueError(f"catalog.yaml: training model {entry['id']!r}: 'licence' must be a mapping of the keys to change")
+    return raw
+
+
 def parse_catalog(text: str, contract: TrainingContract | None = None) -> Catalog:
     """The catalogue in ``text``, checked against ``contract`` (the shipped one when not given)."""
     data = yaml.safe_load(text)
@@ -146,6 +161,8 @@ def parse_catalog(text: str, contract: TrainingContract | None = None) -> Catalo
     training = tuple(
         TrainingModel(
             id=e["id"], name=e["name"], family=e.get("family") or "ultralytics.detect", weights=_weights(e),
+            tier=(parse_tier(e["tier"], f"catalog.yaml: training model {e['id']!r}") if e.get("tier") is not None else None),
+            licence=_licence_override(e),
         )
         for e in _entries(data.get("training_models"), "training_models", ("id", "name"))
     )
@@ -162,6 +179,12 @@ def parse_catalog(text: str, contract: TrainingContract | None = None) -> Catalo
             raise ValueError(
                 f"catalog.yaml: training model {model.id!r}: family {family.id!r} takes 'weights: catalog', "
                 "so the model needs 'weights' with a file, an https url and a sha256"
+            )
+        if model.licence:
+            where = f"catalog.yaml: training model {model.id!r}"
+            check_vocabulary(
+                merge_licence(family.licence, model.licence, where),
+                {o.id for o in contract.obligations}, {h.id for h in contract.hosted_use}, where,
             )
     return Catalog(tracking_models=tracking, training_models=training)
 
