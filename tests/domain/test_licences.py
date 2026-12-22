@@ -25,6 +25,7 @@ from cvf_core.domain.training_contract import load_training_contract, parse_trai
 
 DETECT = "ultralytics.detect"
 SEGMENT = "ultralytics.segment"
+APACHE_SHA256 = "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
 AGPL_SHA256 = "0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0"
 CONTRACT_TEXT = (Path(__file__).parents[2] / "cvf_core" / "domain" / "training_contract.yaml").read_text(encoding="utf-8")
 CATALOG_PATH = Path(__file__).parents[2] / "cvf_core" / "domain" / "catalog.yaml"
@@ -184,7 +185,13 @@ def test_the_bundled_agpl_text_is_the_official_one_byte_for_byte():
     data = (LICENCE_DIR / "AGPL-3.0-only.txt").read_bytes()
     assert hashlib.sha256(data).hexdigest() == AGPL_SHA256
     assert b"\r" not in data and data.startswith(b"                    GNU AFFERO GENERAL PUBLIC LICENSE")
-    assert bundled_texts() == {"AGPL-3.0-only"}
+    assert bundled_texts() == {"AGPL-3.0-only", "Apache-2.0"}
+
+
+def test_the_bundled_apache_text_is_the_official_one_byte_for_byte():
+    data = (LICENCE_DIR / "Apache-2.0.txt").read_bytes()
+    assert hashlib.sha256(data).hexdigest() == APACHE_SHA256
+    assert b"\r" not in data and b"Apache License" in data[:200]
 
 
 def test_the_vocabularies_in_the_contract_are_complete_and_served(contract):
@@ -260,7 +267,7 @@ def test_a_licensed_family_makes_every_model_of_it_licensed(monkeypatch):
 
 def test_the_shipped_catalogue_has_no_overrides_and_effective_licence_is_the_familys(contract):
     data = yaml.safe_load(CATALOG_PATH.read_text(encoding="utf-8"))
-    assert len(data["training_models"]) == 9
+    assert len(data["training_models"]) == 13
     assert not any("licence" in m or "tier" in m for m in data["training_models"])
     assert effective_licence("yolo26n") == contract.family(DETECT).licence
     assert effective_licence("yolo26n-seg") == contract.family(SEGMENT).licence
@@ -283,14 +290,24 @@ def test_licence_files_hold_the_record_and_the_text_for_every_current_model():
 
     for model_id in load_catalog().training_model_ids:
         files = licence_files(model_id, "run-1")
-        assert sorted(files) == ["AGPL-3.0-only.txt", "licence.json"], model_id
-        assert hashlib.sha256(files["AGPL-3.0-only.txt"]).hexdigest() == AGPL_SHA256
+        text, digest = ("Apache-2.0.txt", APACHE_SHA256) if model_id.startswith("rfdetr-") else ("AGPL-3.0-only.txt", AGPL_SHA256)
+        assert sorted(files) == sorted([text, "licence.json"]), model_id
+        assert hashlib.sha256(files[text]).hexdigest() == digest
         record = json.loads(files["licence.json"])
         assert set(record) == {"schema", "runId", "modelId", "family", "tier", "licence", "contractVersion", "coreVersion"}
         assert (record["schema"], record["runId"], record["modelId"], record["tier"]) == (1, "run-1", model_id, "free")
         assert record["licence"] == licence_json(effective_licence(model_id))
         assert record["contractVersion"] == 1 and record["coreVersion"]
     assert json.loads(licence_files("yolo26n-seg", "r")["licence.json"])["family"] == SEGMENT
+
+
+def test_rfdetr_licence_files_are_apache_with_no_warning():
+    files = licence_files("rfdetr-small", "r1")
+    assert files["Apache-2.0.txt"] == (LICENCE_DIR / "Apache-2.0.txt").read_bytes()
+    record = json.loads(files["licence.json"])
+    assert record["family"] == "rfdetr.detect"
+    assert record["licence"]["code"] == "Apache-2.0" and record["licence"]["weights"] == "Apache-2.0"
+    assert record["licence"]["commercialHostedUse"] == "yes" and not record["licence"].get("warning")
 
 
 def test_licence_files_for_a_model_without_a_recorded_licence_hold_only_the_record(monkeypatch):
@@ -316,7 +333,8 @@ def test_a_built_wheel_carries_the_licence_texts(tmp_path):
     wheel = next(tmp_path.glob("*.whl"))
     with zipfile.ZipFile(wheel) as z:
         assert hashlib.sha256(z.read("cvf_core/domain/licences/AGPL-3.0-only.txt")).hexdigest() == AGPL_SHA256
-    assert "-0.11.0-" in wheel.name
+        assert hashlib.sha256(z.read("cvf_core/domain/licences/Apache-2.0.txt")).hexdigest() == APACHE_SHA256
+    assert "-0.12.0-" in wheel.name
 
 
 def test_a_trailing_newline_or_hidden_character_is_refused():

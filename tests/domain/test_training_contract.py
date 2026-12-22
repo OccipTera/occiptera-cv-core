@@ -362,10 +362,10 @@ def _with_artifact(value):
     return yaml.safe_dump(data)
 
 
-def test_both_shipped_families_declare_their_artifact(contract):
+def test_the_ultralytics_families_declare_their_artifact(contract):
     text = (Path(__file__).parents[2] / "cvf_core" / "domain" / "training_contract.yaml").read_text(encoding="utf-8")
     declared = [f["id"] for f in yaml.safe_load(text)["families"] if f.get("artifact")]
-    assert declared == [DETECT, SEGMENT]
+    assert declared == [DETECT, SEGMENT, "rfdetr.detect"]
     for family_id in (DETECT, SEGMENT):
         a = contract.family(family_id).artifact
         assert (a.weights_file, a.format, a.format_label) == DEFAULT_ARTIFACT
@@ -401,3 +401,31 @@ GOOD = {"weightsFile": "best.pt", "format": "ultralytics-pt", "formatLabel": "Py
 def test_a_bad_artifact_is_refused_naming_the_family(bad):
     with pytest.raises(ValueError, match="artifact"):
         parse_training_contract(_with_artifact(bad))
+
+
+RFDETR = "rfdetr.detect"
+
+
+def test_the_rfdetr_family_is_declared_in_full(contract):
+    family = contract.family(RFDETR)
+    assert (family.task, family.layout, family.runner, family.weights) == ("detect", "coco-boxes", "rfdetr", "catalog")
+    assert family.max_run_minutes == 720 and family.tier == "free"
+    assert (family.artifact.weights_file, family.artifact.format) == ("best.pth", "rfdetr-pth")
+    assert family.licence.code == "Apache-2.0" and family.licence.weights == "Apache-2.0"
+    assert not family.licence.warning
+    assert {p.id for p in contract.parameters_for(RFDETR)} == {"epochs", "batchSize", "imageSize", "learningRate", "patience"}
+    assert not any("seg" in m.id.lower() or m.id.startswith("mask") for m in contract.metrics_for(RFDETR))
+    assert {"map50", "map5095", "precision", "recall", "trainBoxLoss", "valClsLoss"} <= set(contract.metric_ids_for(RFDETR))
+    for preset in ("fast", "balanced", "best"):
+        resolved, _ = resolve_parameters(contract, RFDETR, preset, None)
+        assert resolved["batchSize"] == 4 and "augmentation" not in resolved
+
+
+def test_rfdetr_models_are_four_pinned_apache_sizes_and_no_other_size():
+    from cvf_core.domain.catalog import load_catalog
+
+    models = [m for m in load_catalog().training_models if m.id.startswith("rfdetr-")]
+    assert sorted(m.id for m in models) == ["rfdetr-large", "rfdetr-medium", "rfdetr-nano", "rfdetr-small"]
+    for m in models:
+        assert m.family == RFDETR and m.weights.url.startswith("https://") and len(m.weights.sha256) == 64
+        assert not any(bad in m.id for bad in ("atto", "femto", "pico", "xl", "2xl"))

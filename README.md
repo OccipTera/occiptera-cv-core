@@ -11,7 +11,7 @@ pip install "occiptera-cv-core @ git+https://github.com/OccipTera/occiptera-cv-c
 | `cvf_core.settings` | Storage connections, tunables, the worker's settings |
 | `cvf_core.blob` | Blob client, key layout, local staging |
 | `cvf_core.queue` | Queue messages and the Azure Storage Queue adapter |
-| `cvf_core.domain` | Models, quality check, overrides, training preparation, dataset versions, catalogue, frame table, media contracts, the model package (`model_package.py`: `model.json` schema, its untrusted reader, package file rules, checksums) |
+| `cvf_core.domain` | Models, quality check, overrides, training preparation, dataset versions, catalogue, frame table, media contracts, the model package (`model_package.py`: `model.json` schema, its untrusted reader, package file rules, checksums); the training families in `training_contract.yaml` (`ultralytics.detect`, `ultralytics.segment`, and `rfdetr.detect` with its four Apache-2.0 base models and pinned weights in `catalog.yaml`; refresh the pins with `scripts/pin_rfdetr_weights.py`) |
 | `cvf_core.worker` | The queue loop, runner, events, liveness, environment helpers, job I/O |
 | `cvf_core.auth` | Token claims, ownership, the auth pipeline |
 | `cvf_core.logging` | Log events, sanitising, metrics |
