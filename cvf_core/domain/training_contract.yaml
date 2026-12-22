@@ -13,6 +13,10 @@
 # 'best' and 'tiles' are optional per family and replace the global ones below; a tile is a metric id or
 # {metric, label} (the label replaces the metric's own on that tile).
 #
+# 'artifact' (optional) says how the family's trained weights are stored in a model package: weightsFile (the
+# name inside the package, weights/<weightsFile>), format (an id) and formatLabel (plain text). Missing reads as
+# the Ultralytics .pt file.
+#
 # 'licence' and 'tier' say what a family's models are released under and who may use them. 'tier' is 'free'
 # or 'licensed' (missing or null reads as 'free'; a 'licensed' family is hidden until the account is
 # entitled). 'licence' is null ('not recorded') or a mapping: code and weights (an SPDX id, LicenseRef-<name>
@@ -40,6 +44,10 @@ families:
     layout: yolo-boxes
     runner: ultralytics
     weights: framework
+    artifact:
+      weightsFile: best.pt
+      format: ultralytics-pt
+      formatLabel: PyTorch weights (Ultralytics)
     tier: free
     licence:
       code: AGPL-3.0-only
@@ -60,6 +68,10 @@ families:
     layout: yolo-polygons
     runner: ultralytics
     weights: framework
+    artifact:
+      weightsFile: best.pt
+      format: ultralytics-pt
+      formatLabel: PyTorch weights (Ultralytics)
     tier: free
     licence:
       code: AGPL-3.0-only

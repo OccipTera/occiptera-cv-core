@@ -73,6 +73,11 @@
     }
   ],
   "family": {
+    "artifact": {
+      "format": "ultralytics-pt",
+      "formatLabel": "PyTorch weights (Ultralytics)",
+      "weightsFile": "best.pt"
+    },
     "help": "Finds and boxes objects of the classes you labelled, in every frame.",
     "id": "ultralytics.detect",
     "label": "Object detection (YOLO)",
