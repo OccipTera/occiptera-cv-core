@@ -149,6 +149,10 @@ class WorkerEventMapper:
             cur = int(tqdm_match.group("cur"))
             tot = int(tqdm_match.group("tot"))
             if pct >= 99.5 or cur >= tot:
+                if self.total_frames:
+                    # A chunk bar finishing is not the whole video finishing; the Video: total stays.
+                    self._tqdm_label = label
+                    return []
                 self._update_progress(tot, tot)
                 return [
                     MappedEvent(
@@ -235,7 +239,7 @@ class WorkerEventMapper:
         if line.startswith(("Objects:", "Device:", "GPU:", "Starting tracking in chunks")):
             return []
         if line.startswith("Loading SAM2"):
-            return [MappedEvent(Level.INFO, "tracking.model_loaded", "Loading the tracking model…", {})]
+            return []  # one "model ready" line per attempt: the "loaded" line gives it
         if line.startswith("SAM2 video predictor loaded"):
             return [
                 MappedEvent(

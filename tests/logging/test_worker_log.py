@@ -129,7 +129,7 @@ def test_stop_and_failure_lines():
 def test_model_and_dataset_lines():
     m = WorkerEventMapper()
     assert m.process("Device: cuda:0") == []
-    assert m.process("Loading SAM2 model…")[0].event == "tracking.model_loaded"
+    assert m.process("Loading SAM2 model…") == []
     assert m.process("SAM2 video predictor loaded")[0].event == "tracking.model_loaded"
     assert m.process("Objects: 3 prompt boxes") == []
     assert m.process("Starting tracking in chunks of 60") == []
@@ -239,3 +239,19 @@ def test_progress_gets_elapsed_time_and_one_milestone_per_ten_percent():
         assert "elapsed_seconds" in meta
         flags.append(bool(meta.get("milestone")))
     assert flags == [False, False, True, False, True, False]
+
+
+def test_chunk_bar_does_not_replace_the_video_total() -> None:
+    m = WorkerEventMapper()
+    m.process("Video: 492 frames, 640x480 at 30.0 FPS")
+    events = m.process("Tracking:  100%|##########| 172/172 [00:10<00:00, 17.2it/s]")
+    assert events == []
+    m.process("Frame 200: 1 objects")
+    assert m.total_frames == 492
+    assert m.percent <= 100.0 * 201 / 492 + 0.01
+
+
+def test_model_ready_is_one_event() -> None:
+    m = WorkerEventMapper()
+    events = m.process("Loading SAM2 video predictor...") + m.process("SAM2 video predictor loaded.")
+    assert [e.event for e in events] == ["tracking.model_loaded"]
