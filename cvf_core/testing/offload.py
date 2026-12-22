@@ -38,8 +38,8 @@ from cvf_core.worker.runner import Cancelled, RunContext, Runner, RunnerConfig
 ENV_ALLOWLIST = frozenset(
     {
         "WORKER_MODE", "WORKER_API_URL", "WORKER_SHARED_SECRET", "WORKER_API_SCOPE",
-        "FOUNDRY_JOB_ID", "FOUNDRY_ATTEMPT_ID", "FOUNDRY_KIND", "FOUNDRY_WORKER_ID",
-        "FOUNDRY_RUN_DIR", "FOUNDRY_CACHE_DIR", "FOUNDRY_MODEL_DIR",
+        "OCCIPLAB_JOB_ID", "OCCIPLAB_ATTEMPT_ID", "OCCIPLAB_KIND", "OCCIPLAB_WORKER_ID",
+        "OCCIPLAB_RUN_DIR", "OCCIPLAB_CACHE_DIR", "OCCIPLAB_MODEL_DIR",
         "UPLOAD_DIR", "SAM2_VIDEO_CACHE_DIR", "WORKER_VIDEO_CACHE_PERSIST",
         "YOLO_CONFIG_DIR", "LOG_LEVEL", "HTTPS_PROXY",
     }
@@ -216,12 +216,12 @@ def make_offload_env(kind: JobKind | str, request: dict[str, Any], tmp_path: Pat
     run_dir, cache_dir, model_dir = tmp_path / "run", tmp_path / "cache", tmp_path / "models"
     env = GuardedEnv({
         "WORKER_MODE": "assigned",
-        "FOUNDRY_JOB_ID": job_id,
-        "FOUNDRY_ATTEMPT_ID": run_id,
-        "FOUNDRY_KIND": kind.value,
-        "FOUNDRY_RUN_DIR": str(run_dir),
-        "FOUNDRY_CACHE_DIR": str(cache_dir),
-        "FOUNDRY_MODEL_DIR": str(model_dir),
+        "OCCIPLAB_JOB_ID": job_id,
+        "OCCIPLAB_ATTEMPT_ID": run_id,
+        "OCCIPLAB_KIND": kind.value,
+        "OCCIPLAB_RUN_DIR": str(run_dir),
+        "OCCIPLAB_CACHE_DIR": str(cache_dir),
+        "OCCIPLAB_MODEL_DIR": str(model_dir),
     })
     folders = FolderGuard((run_dir, cache_dir, model_dir))
     context = RunContext(job_id, run_id, kind, request, cancel_event or threading.Event())
