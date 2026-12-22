@@ -128,14 +128,14 @@ def test_stop_and_failure_lines():
 
 def test_model_and_dataset_lines():
     m = WorkerEventMapper()
-    assert m.process("Device: cuda:0")[0].event == "tracking.model_loaded"
+    assert m.process("Device: cuda:0") == []
     assert m.process("Loading SAM2 model…")[0].event == "tracking.model_loaded"
     assert m.process("SAM2 video predictor loaded")[0].event == "tracking.model_loaded"
-    assert m.process("Objects: 3 prompt boxes")[0].event == "worker.output"
-    assert m.process("Starting tracking in chunks of 60")[0].event == "worker.output"
-    assert m.process("Generating annotations")[0].event == "worker.output"
-    assert m.process("Dataset: /out/job1")[0].event == "tracking.completed"
-    assert m.process("YOLO labels: 300 boxes")[0].event == "tracking.completed"
+    assert m.process("Objects: 3 prompt boxes") == []
+    assert m.process("Starting tracking in chunks of 60") == []
+    assert m.process("Generating annotations")[0].event == "tracking.annotating"
+    assert m.process("Dataset: /out/job1") == []
+    assert m.process("YOLO labels: 300 boxes") == []
     ev = m.process("Total annotations: 1234")
     assert ev[0].event == "tracking.completed"
     assert ev[0].metadata["annotation_count"] == 1234
@@ -205,3 +205,37 @@ def test_process_publisher_accessors():
         assert get_worker_publisher("tracking-worker") is pub
     finally:
         reset_worker_publisher()
+
+
+def test_no_mapped_message_carries_a_path_key_host_or_exception_text():
+    leaky = [
+        "Error: FileNotFoundError: /srv/data/videos/abc/clip.mp4",
+        "Traceback (most recent call last):",
+        "Warning: could not read C:\\work\\frames\\0001.png",
+        "Worker process exited with code 137",
+        "Tracking service error: connect to myaccount.blob.core.windows.net failed",
+        "Job abandoned after /var/lib/jobs/7 vanished",
+        "Device: NVIDIA RTX 4090",
+        "Dataset: /out/job1/dataset.yaml",
+    ]
+    for line in leaky:
+        for ev in WorkerEventMapper().process(line):
+            for bad in ("/", "\\", ".net", ".mp4", "Error", "Traceback", "137", "NVIDIA", "myaccount"):
+                assert bad not in ev.message, (line, ev.message)
+
+
+def test_failures_carry_a_category_and_exit_code_stays_in_metadata():
+    ev = WorkerEventMapper().process("Worker process exited with code 3")[0]
+    assert ev.event == "tracking.failed" and ev.metadata == {"exit_code": 3, "error_category": "worker_crash"}
+    assert WorkerEventMapper().process("Worker process exited with code 0") == []
+
+
+def test_progress_gets_elapsed_time_and_one_milestone_per_ten_percent():
+    m = WorkerEventMapper()
+    m.process("Video: 100 frames, 10x10 at 25 FPS")
+    flags = []
+    for done in (5, 9, 10, 15, 25, 26):
+        meta = m.process(f"Completed {done}/100 frames.")[0].metadata
+        assert "elapsed_seconds" in meta
+        flags.append(bool(meta.get("milestone")))
+    assert flags == [False, False, True, False, True, False]
