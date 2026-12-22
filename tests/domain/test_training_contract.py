@@ -344,3 +344,60 @@ def test_known_layouts_match_the_dataset_view_registry():
     from cvf_core.domain.training_contract import KNOWN_LAYOUTS
 
     assert tuple(KNOWN_LAYOUTS) == tuple(dataset_views.LAYOUTS)
+
+
+# ---------------------------------------------------------------------------------------------
+# Family artifact (how the weights are stored in a model package)
+# ---------------------------------------------------------------------------------------------
+
+DEFAULT_ARTIFACT = ("best.pt", "ultralytics-pt", "PyTorch weights (Ultralytics)")
+
+
+def _with_artifact(value):
+    data = yaml.safe_load(TWO)
+    for family in data["families"]:
+        family.pop("artifact", None)
+    if value != "absent":
+        data["families"][0]["artifact"] = value
+    return yaml.safe_dump(data)
+
+
+def test_both_shipped_families_declare_their_artifact(contract):
+    text = (Path(__file__).parents[2] / "cvf_core" / "domain" / "training_contract.yaml").read_text(encoding="utf-8")
+    declared = [f["id"] for f in yaml.safe_load(text)["families"] if f.get("artifact")]
+    assert declared == [DETECT, SEGMENT]
+    for family_id in (DETECT, SEGMENT):
+        a = contract.family(family_id).artifact
+        assert (a.weights_file, a.format, a.format_label) == DEFAULT_ARTIFACT
+
+
+@pytest.mark.parametrize("value", ["absent", None])
+def test_a_family_without_an_artifact_reads_as_the_default(value):
+    parsed = parse_training_contract(_with_artifact(value))
+    a = parsed.families[0].artifact
+    assert (a.weights_file, a.format, a.format_label) == DEFAULT_ARTIFACT
+
+
+def test_an_artifact_is_read_and_served_camel_case():
+    parsed = parse_training_contract(_with_artifact({"weightsFile": "m.onnx", "format": "onnx", "formatLabel": "ONNX model"}))
+    assert parsed.families[0].artifact.weights_file == "m.onnx"
+    assert parsed.as_json()["families"][0]["artifact"] == {"weightsFile": "m.onnx", "format": "onnx", "formatLabel": "ONNX model"}
+
+
+GOOD = {"weightsFile": "best.pt", "format": "ultralytics-pt", "formatLabel": "PyTorch"}
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "best.pt", [], {"weightsFile": "best.pt"}, {**GOOD, "extra": 1},
+        {**GOOD, "weightsFile": "../best.pt"}, {**GOOD, "weightsFile": "a/b.pt"}, {**GOOD, "weightsFile": ".."},
+        {**GOOD, "weightsFile": 'a".pt'}, {**GOOD, "weightsFile": ""}, {**GOOD, "weightsFile": "a" * 101},
+        {**GOOD, "format": "PT"}, {**GOOD, "format": ""}, {**GOOD, "format": "a" * 41}, {**GOOD, "format": "a\n"},
+        {**GOOD, "formatLabel": ""}, {**GOOD, "formatLabel": "x" * 81}, {**GOOD, "formatLabel": "a\nb"},
+        {**GOOD, "formatLabel": 5},
+    ],
+)
+def test_a_bad_artifact_is_refused_naming_the_family(bad):
+    with pytest.raises(ValueError, match="artifact"):
+        parse_training_contract(_with_artifact(bad))

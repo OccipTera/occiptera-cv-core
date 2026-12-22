@@ -61,6 +61,15 @@ class Tile:
 
 
 @dataclass(frozen=True)
+class Artifact:
+    """How a family's trained weights are stored: the file name inside a model package, a format id and its plain label."""
+
+    weights_file: str = "best.pt"
+    format: str = "ultralytics-pt"
+    format_label: str = "PyTorch weights (Ultralytics)"
+
+
+@dataclass(frozen=True)
 class Family:
     id: str
     label: str
@@ -74,6 +83,7 @@ class Family:
     best: str | None = None  # replaces the contract's 'best' for this family
     tiles: tuple[Tile, ...] | None = None  # replaces the contract's 'tiles' for this family
     max_run_minutes: int | None = None  # caps a run of this family; None: no cap of its own
+    artifact: Artifact = Artifact()
 
 
 @dataclass(frozen=True)
@@ -251,6 +261,9 @@ def _family_json(f: Family) -> dict[str, Any]:
         out["tiles"] = [t.metric if t.label is None else {"metric": t.metric, "label": t.label} for t in f.tiles]
     if f.max_run_minutes is not None:
         out["maxRunMinutes"] = f.max_run_minutes
+    out["artifact"] = {
+        "weightsFile": f.artifact.weights_file, "format": f.artifact.format, "formatLabel": f.artifact.format_label,
+    }
     return out
 
 
@@ -606,7 +619,7 @@ def _family(entry: dict[str, Any], index: int, tasks: set[str]) -> Family:
     return Family(
         id=entry["id"], label=_text(entry, "label", where), help=_text(entry, "help", where), task=task,
         layout=layout, runner=runner, weights=weights, licence=licence, tier=tier,
-        max_run_minutes=_max_run_minutes(entry, where),
+        max_run_minutes=_max_run_minutes(entry, where), artifact=_artifact(entry.get("artifact"), where),
     )
 
 
@@ -624,6 +637,26 @@ def _vocabulary(raw: Any, section: str, closed: tuple[str, ...], with_help: bool
             raise ValueError(f"{where}: unknown id; the ids are {', '.join(closed)}")
         out.append(Vocabulary(row["id"], _text(row, "label", where), _text(row, "help", where) if with_help else None))
     return tuple(out)
+
+
+_FILE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,99}")
+_FORMAT_ID = re.compile(r"[a-z0-9-]{1,40}")
+
+
+def _artifact(raw: Any, where: str) -> Artifact:
+    """The optional 'artifact' mapping; missing or null reads as the Ultralytics default."""
+    if raw is None:
+        return Artifact()
+    if not isinstance(raw, dict) or set(raw) != {"weightsFile", "format", "formatLabel"}:
+        raise ValueError(f"{where}: 'artifact' must be a mapping of weightsFile, format and formatLabel")
+    name, fmt, label = raw["weightsFile"], raw["format"], raw["formatLabel"]
+    if not isinstance(name, str) or not _FILE_NAME.fullmatch(name) or name in (".", ".."):
+        raise ValueError(f"{where}: artifact 'weightsFile' must be a plain file name of letters, digits and . _ + -")
+    if not isinstance(fmt, str) or not _FORMAT_ID.fullmatch(fmt):
+        raise ValueError(f"{where}: artifact 'format' must be lowercase letters, digits and - (up to 40)")
+    if not isinstance(label, str) or not label.strip() or len(label) > 80 or not label.isprintable():
+        raise ValueError(f"{where}: artifact 'formatLabel' must be plain text of up to 80 characters")
+    return Artifact(name, fmt, label)
 
 
 def _max_run_minutes(entry: dict[str, Any], where: str) -> int | None:

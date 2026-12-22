@@ -118,6 +118,21 @@ def training_key(run_id: str, rel_path: str) -> str:
     return f"{run_id}/{rel}"
 
 
+def package_key(run_id: str, rel: str) -> str:
+    """Container-relative key for one file of a run's model package (``{run_id}/models/package/{rel}``).
+
+    ``rel`` is ``model.json`` or a path ``package_path_ok`` accepts (``weights/``, ``licence/`` or ``exports/``
+    and one plain file name); anything else, and a run id that is not one path segment, raises ValueError.
+    """
+    from cvf_core.domain.model_package import MANIFEST_FILE, PACKAGE_DIR, package_path_ok
+
+    if not isinstance(run_id, str) or not run_id or "/" in run_id or "\\" in run_id or run_id in (".", ".."):
+        raise ValueError("a run id is one path segment")
+    if rel != MANIFEST_FILE and not package_path_ok(rel):
+        raise ValueError(f"not a model package path: {rel!r}")
+    return training_key(run_id, PACKAGE_DIR + rel)
+
+
 def training_results_key(run_id: str, document_type: str) -> str:
     """Container-relative key for a run's result document (``{run_id}/results/{document_type}.json``).
 
@@ -182,6 +197,7 @@ __all__ = [
     "version_key",
     "dataset_key",
     "training_prefix",
+    "package_key",
     "training_key",
     "training_results_key",
     "training_prediction_key",

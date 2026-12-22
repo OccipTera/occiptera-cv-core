@@ -140,6 +140,10 @@ def _wrap(exc: Exception, context: str) -> BlobStorageError:
     return BlobStorageError(f"{context}: {exc}")
 
 
+_DISPOSITION = r'attachment; filename="[A-Za-z0-9._+-]{1,150}"'
+_DOWNLOAD_TYPES = ("application/octet-stream", "application/json", "text/plain; charset=utf-8")
+
+
 class BlobClient:
     """Lazily creates and caches per-container ``ContainerClient`` handles."""
 
@@ -731,7 +735,10 @@ class BlobClient:
         url = str(getattr(self._service_client, "url", "") or "")
         return "https" if url.lower().startswith("https://") else None
 
-    def _blob_sas(self, container: str, key: str, permissions, expiry: datetime) -> str:
+    def _blob_sas(
+        self, container: str, key: str, permissions, expiry: datetime,
+        *, content_disposition: str | None = None, content_type: str | None = None,
+    ) -> str:
         from azure.storage.blob import generate_blob_sas
 
         account_name = self._service_client.account_name
@@ -750,6 +757,8 @@ class BlobClient:
                 expiry=expiry,
                 start=start,
                 protocol=protocol,
+                content_disposition=content_disposition,
+                content_type=content_type,
             )
 
         delegation_key = self._delegation_key(expiry)
@@ -762,6 +771,8 @@ class BlobClient:
             expiry=expiry,
             start=start,
             protocol=protocol,
+            content_disposition=content_disposition,
+            content_type=content_type,
         )
 
     def _delegation_key(self, expiry: datetime):
@@ -840,17 +851,28 @@ class BlobClient:
         return self._public_url(f"{url}{sep}{sas}")
 
     def generate_download_sas(
-        self, container: str, key: str, expiry_seconds: int | None = None, *, internal: bool = False
+        self, container: str, key: str, expiry_seconds: int | None = None, *, internal: bool = False,
+        content_disposition: str | None = None, content_type: str | None = None,
     ) -> str:
-        """A presigned read URL for a blob (dataset previews / video serving)."""
+        """A presigned read URL for a blob (dataset previews / video serving).
+
+        ``content_disposition`` and ``content_type`` set the response headers storage sends for this link
+        (``rscd`` and ``rsct``), so a download link can be an attachment of a fixed type.
+        """
         from azure.storage.blob import BlobSasPermissions
 
+        if content_disposition is not None and not re.fullmatch(_DISPOSITION, content_disposition):
+            raise ValueError('content_disposition must be: attachment; filename="<plain name>"')
+        if content_type is not None and content_type not in _DOWNLOAD_TYPES:
+            raise ValueError("content_type is not one of the allowed download types")
         ttl = expiry_seconds or self._settings.signed_url_ttl_seconds
         sas = self._blob_sas(
             container,
             key,
             BlobSasPermissions(read=True),
             datetime.now(timezone.utc) + timedelta(seconds=ttl),
+            content_disposition=content_disposition,
+            content_type=content_type,
         )
         url = self._container(container).get_blob_client(key).url
         sep = "&" if "?" in url else "?"

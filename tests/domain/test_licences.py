@@ -316,7 +316,7 @@ def test_a_built_wheel_carries_the_licence_texts(tmp_path):
     wheel = next(tmp_path.glob("*.whl"))
     with zipfile.ZipFile(wheel) as z:
         assert hashlib.sha256(z.read("cvf_core/domain/licences/AGPL-3.0-only.txt")).hexdigest() == AGPL_SHA256
-    assert "-0.10.0-" in wheel.name
+    assert "-0.11.0-" in wheel.name
 
 
 def test_a_trailing_newline_or_hidden_character_is_refused():
