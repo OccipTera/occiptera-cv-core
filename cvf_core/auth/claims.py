@@ -41,7 +41,7 @@ class AuthConfig:
     """The auth-relevant configuration, as plain values.
 
     Services map their own settings object onto this (e.g.
-    ``foundry_api.config.AuthSettings.to_auth_config()``).
+    ``the API's AuthSettings.to_auth_config()``).
     """
 
     mode: str  # "disabled" | "oidc"

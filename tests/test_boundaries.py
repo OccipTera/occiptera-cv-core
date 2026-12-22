@@ -4,7 +4,7 @@ import ast
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1] / "cvf_core"
-FORBIDDEN = ("foundry_api", "media_worker", "tracking_worker", "training_worker")
+FORBIDDEN = ("occiplab_api", "foundry_api", "media_worker", "tracking_worker", "training_worker")
 
 
 def _imported_modules(path: Path):
