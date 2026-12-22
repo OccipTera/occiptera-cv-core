@@ -231,7 +231,7 @@ def test_prediction_key():
 
 def test_catalog_models_have_families():
     catalog = load_catalog()
-    assert {m.family for m in catalog.training_models} == {"ultralytics.detect", "ultralytics.segment"}
+    assert {m.family for m in catalog.training_models} == {"ultralytics.detect", "ultralytics.segment", "rfdetr.detect"}
     assert catalog.training_model("yolov8n").id == "yolov8n"
     assert catalog.training_model("nope") is None
     assert catalog.training_model(None) is None

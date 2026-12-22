@@ -92,6 +92,27 @@ families:
       - {metric: map5095, label: Box mAP50-95}
       - precision
       - recall
+  - id: rfdetr.detect
+    label: Object detection (RF-DETR)
+    help: A transformer detector that finds and boxes the objects you labelled; often more accurate than YOLO, a little slower.
+    task: detect
+    layout: coco-boxes
+    runner: rfdetr
+    weights: catalog
+    maxRunMinutes: 720
+    artifact:
+      weightsFile: best.pth
+      format: rfdetr-pth
+      formatLabel: PyTorch checkpoint (RF-DETR)
+    tier: free
+    licence:
+      code: Apache-2.0
+      weights: Apache-2.0
+      commercialHostedUse: "yes"
+      obligations: [include-licence-text, keep-notices, state-changes]
+      texts: [Apache-2.0]
+      source: https://github.com/roboflow/rf-detr#license
+      checkedOn: 2026-12-22
 
 # What a licence asks of you, in plain words. Closed: a new obligation needs code (cvf_core/domain/licences.py).
 obligations:
@@ -141,7 +162,7 @@ parameters:
     default: 50
     advanced: false
     legacyKey: epochs
-    families: [ultralytics.detect, ultralytics.segment]
+    families: [ultralytics.detect, ultralytics.segment, rfdetr.detect]
   - id: batchSize
     label: Batch size
     help: How many frames it studies at once. Lower it if training runs out of GPU memory.
@@ -152,7 +173,7 @@ parameters:
     default: 16
     advanced: false
     legacyKey: batchSize
-    families: [ultralytics.detect, ultralytics.segment]
+    families: [ultralytics.detect, ultralytics.segment, rfdetr.detect]
   - id: imageSize
     label: Image size
     help: Frames are resized to this width before training. Larger finds small objects better but is slower.
@@ -163,7 +184,7 @@ parameters:
     default: 640
     advanced: false
     legacyKey: imgsz
-    families: [ultralytics.detect, ultralytics.segment]
+    families: [ultralytics.detect, ultralytics.segment, rfdetr.detect]
   - id: learningRate
     label: Learning rate
     help: How big each learning step is. Automatic picks a good value for your dataset.
@@ -172,7 +193,7 @@ parameters:
     max: 0.1
     default: auto
     advanced: true
-    families: [ultralytics.detect, ultralytics.segment]
+    families: [ultralytics.detect, ultralytics.segment, rfdetr.detect]
   - id: augmentation
     label: Augmentation
     help: Small random changes to frames (colour, flips, zoom) so the model copes with new footage.
@@ -194,7 +215,7 @@ parameters:
     step: 1
     default: null
     advanced: true
-    families: [ultralytics.detect, ultralytics.segment]
+    families: [ultralytics.detect, ultralytics.segment, rfdetr.detect]
 
 # 'values' are neutral parameter values. 'overrides' (per family) replace some of them for one family.
 # 'relativeTime' is the run time compared with Balanced. Exactly one preset is the default.
@@ -206,6 +227,7 @@ presets:
     values: {epochs: 20, batchSize: 16, imageSize: 640, learningRate: auto, augmentation: light, patience: 10}
     overrides:
       ultralytics.segment: {batchSize: 8}
+      rfdetr.detect: {batchSize: 4}
   - id: balanced
     label: Balanced
     help: A good result for most datasets. Today's default length.
@@ -214,6 +236,7 @@ presets:
     values: {epochs: 50, batchSize: 16, imageSize: 640, learningRate: auto, augmentation: standard, patience: 20}
     overrides:
       ultralytics.segment: {batchSize: 8}
+      rfdetr.detect: {batchSize: 4}
   - id: best
     label: Best
     help: The most thorough run, for a model you will use; stops early when it stops improving.
@@ -221,6 +244,7 @@ presets:
     values: {epochs: 150, batchSize: 16, imageSize: 640, learningRate: auto, augmentation: strong, patience: 40}
     overrides:
       ultralytics.segment: {batchSize: 8}
+      rfdetr.detect: {batchSize: 4}
 
 # One entry per per-epoch number. 'quantity' pairs a training loss with its validation loss. 'bands'
 # (good, fair) turn a score into the words Good, Fair and Needs work on a tile.
@@ -232,7 +256,7 @@ metrics:
     better: lower
     split: train
     quantity: box
-    families: [ultralytics.detect, ultralytics.segment]
+    families: [ultralytics.detect, ultralytics.segment, rfdetr.detect]
   - id: valBoxLoss
     label: Validation
     help: How wrong the box positions are on frames the model does not train on. Lower is better.
@@ -240,7 +264,7 @@ metrics:
     better: lower
     split: val
     quantity: box
-    families: [ultralytics.detect, ultralytics.segment]
+    families: [ultralytics.detect, ultralytics.segment, rfdetr.detect]
   - id: trainClsLoss
     label: Training
     help: How often the class name is still wrong on the training frames. Lower is better.
@@ -248,7 +272,7 @@ metrics:
     better: lower
     split: train
     quantity: cls
-    families: [ultralytics.detect, ultralytics.segment]
+    families: [ultralytics.detect, ultralytics.segment, rfdetr.detect]
   - id: valClsLoss
     label: Validation
     help: How often the class name is wrong on frames the model does not train on. Lower is better.
@@ -256,35 +280,35 @@ metrics:
     better: lower
     split: val
     quantity: cls
-    families: [ultralytics.detect, ultralytics.segment]
+    families: [ultralytics.detect, ultralytics.segment, rfdetr.detect]
   - id: precision
     label: Precision
     help: Of the objects it reports, how many are real.
     unit: ratio
     better: higher
     bands: {good: 0.8, fair: 0.6}
-    families: [ultralytics.detect, ultralytics.segment]
+    families: [ultralytics.detect, ultralytics.segment, rfdetr.detect]
   - id: recall
     label: Recall
     help: Of the real objects, how many it finds.
     unit: ratio
     better: higher
     bands: {good: 0.8, fair: 0.6}
-    families: [ultralytics.detect, ultralytics.segment]
+    families: [ultralytics.detect, ultralytics.segment, rfdetr.detect]
   - id: map50
     label: mAP50
     help: Overall accuracy when a box only roughly needs to match.
     unit: ratio
     better: higher
     bands: {good: 0.8, fair: 0.6}
-    families: [ultralytics.detect, ultralytics.segment]
+    families: [ultralytics.detect, ultralytics.segment, rfdetr.detect]
   - id: map5095
     label: mAP50-95
     help: Overall accuracy when boxes must match tightly; the strictest score.
     unit: ratio
     better: higher
     bands: {good: 0.6, fair: 0.4}
-    families: [ultralytics.detect, ultralytics.segment]
+    families: [ultralytics.detect, ultralytics.segment, rfdetr.detect]
   - id: maskPrecision
     label: Mask precision
     help: Of the outlines it reports, how many are real.

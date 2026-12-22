@@ -60,3 +60,31 @@ training_models:
   - id: yolo26m-seg
     name: yolo26m-seg
     family: ultralytics.segment
+  - id: rfdetr-nano
+    name: RF-DETR Nano
+    family: rfdetr.detect
+    weights:
+      file: rf-detr-nano.pth
+      url: https://repo.roboflow.com/rfdetr/nano_coco/checkpoint_best_regular.pth
+      sha256: d8d6b9ee57d4d0ed2b1f305163624712a0532cb7bce0c747317984fc5457440d
+  - id: rfdetr-small
+    name: RF-DETR Small
+    family: rfdetr.detect
+    weights:
+      file: rf-detr-small.pth
+      url: https://repo.roboflow.com/rfdetr/small_coco/checkpoint_best_regular.pth
+      sha256: d81979a9213a2109345158ce9232668df4c1ae52e9b8db3f2ec0a8cbad959b33
+  - id: rfdetr-medium
+    name: RF-DETR Medium
+    family: rfdetr.detect
+    weights:
+      file: rf-detr-medium.pth
+      url: https://repo.roboflow.com/rfdetr/medium_coco/checkpoint_best_regular.pth
+      sha256: 749ff6071828aaffac63e204c4f4135ed3d6cdae4d702e086c360edc3b5768c8
+  - id: rfdetr-large
+    name: RF-DETR Large
+    family: rfdetr.detect
+    weights:
+      file: rf-detr-large-2026.pth
+      url: https://repo.roboflow.com/rfdetr/rf-detr-large-2026.pth
+      sha256: 0f4e20e19a99c0f8a62b5685f57f6c8b5c371c59081feda6752a0561a79ccf38
