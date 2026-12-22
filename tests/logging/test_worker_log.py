@@ -255,3 +255,11 @@ def test_model_ready_is_one_event() -> None:
     m = WorkerEventMapper()
     events = m.process("Loading SAM2 video predictor...") + m.process("SAM2 video predictor loaded.")
     assert [e.event for e in events] == ["tracking.model_loaded"]
+
+
+def test_the_last_frame_still_reaches_one_hundred_percent() -> None:
+    m = WorkerEventMapper()
+    m.process("Video: 492 frames, 640x480 at 30.0 FPS")
+    m.process("Tracking:  100%|##########| 172/172 [00:10<00:00, 17.2it/s]")
+    m.process("Frame 491: 1 objects")
+    assert m.percent == 100.0
