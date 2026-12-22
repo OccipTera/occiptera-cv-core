@@ -47,3 +47,14 @@ def test_link_carries_disposition_and_type_when_asked(account_key):
 def test_link_carries_neither_when_not_asked(account_key):
     query = parse_qs(urlparse(make(account_key).generate_download_sas("training-artifacts", "train-1/models/best.pt")).query)
     assert "rscd" not in query and "rsct" not in query and "sig" in query
+
+
+@pytest.mark.parametrize("bad", ['attachment; filename="a"b"', 'inline', 'attachment; filename="a\r\nb"', "attachment"])
+def test_a_disposition_other_than_a_plain_attachment_is_refused(bad):
+    with pytest.raises(ValueError):
+        make(KEY).generate_download_sas("c", "k", content_disposition=bad)
+
+
+def test_a_content_type_outside_the_allow_list_is_refused():
+    with pytest.raises(ValueError):
+        make(KEY).generate_download_sas("c", "k", content_type="text/html")

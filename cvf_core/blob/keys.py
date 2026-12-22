@@ -126,7 +126,7 @@ def package_key(run_id: str, rel: str) -> str:
     """
     from cvf_core.domain.model_package import MANIFEST_FILE, PACKAGE_DIR, package_path_ok
 
-    if not run_id or "/" in run_id or "\\" in run_id or run_id in (".", ".."):
+    if not isinstance(run_id, str) or not run_id or "/" in run_id or "\\" in run_id or run_id in (".", ".."):
         raise ValueError("a run id is one path segment")
     if rel != MANIFEST_FILE and not package_path_ok(rel):
         raise ValueError(f"not a model package path: {rel!r}")

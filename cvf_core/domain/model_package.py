@@ -290,9 +290,9 @@ def _check_files(files: Any, weights_file: str, budget: list[int]) -> None:
         if not isinstance(entry, dict) or set(entry) != {"path", "blob", "role", "size", "sha256"}:
             raise _RefusedError
         path, blob, role = entry["path"], entry["blob"], entry["role"]
-        if not package_path_ok(path) or path in seen:
+        if not package_path_ok(path) or not isinstance(role, str) or path.lower() in seen:
             raise _RefusedError
-        seen.add(path)
+        seen.add(path.lower())
         folder = path.partition("/")[0]
         if _ROLES.get(folder) != role:
             raise _RefusedError
