@@ -4,10 +4,3 @@
 
 # the old API package name the boundary test forbids, kept for good
 ^tests/test_boundaries\.py:[0-9]+:.*foundry_api
-
-# the run environment names, renamed to OCCIPLAB_* in phase B
-^cvf_core/settings/source\.py:[0-9]+:.*FOUNDRY_[A-Z_]+
-^cvf_core/testing/offload\.py:[0-9]+:.*FOUNDRY_[A-Z_]+
-^cvf_core/worker/main\.py:[0-9]+:.*FOUNDRY_[A-Z_]+
-^tests/settings/test_source\.py:[0-9]+:.*FOUNDRY_[A-Z_]+
-^tests/worker/test_assigned_mode\.py:[0-9]+:.*FOUNDRY_[A-Z_]+

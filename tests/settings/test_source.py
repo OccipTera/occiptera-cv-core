@@ -112,7 +112,7 @@ def test_a_bootstrap_key_in_the_file_is_rejected(tmp_path, key):
         read_defaults(tmp_path / "appsettings.json")
 
 
-@pytest.mark.parametrize("key", ["WORKER_MODE", "WORKER_QUEUES", "API_PORT", "FOUNDRY_JOB_ID"])
+@pytest.mark.parametrize("key", ["WORKER_MODE", "WORKER_QUEUES", "API_PORT", "OCCIPLAB_JOB_ID", "OCCIPLAB_RUN_DIR", "OCCIPLAB_MODEL_DIR"])
 def test_a_process_key_in_the_file_is_rejected(tmp_path, key):
     assert key in PROCESS_KEYS
     write_file(tmp_path, {"settings": {key: "x"}})
@@ -275,7 +275,7 @@ def test_the_store_may_not_hold_a_bootstrap_key(key):
         store_values("https://store", "api", reader=store_reader([StoreItem(key, "x")]))
 
 
-@pytest.mark.parametrize("key", ["WORKER_MODE", "WORKER_QUEUES", "API_PORT", "FOUNDRY_JOB_ID", "FOUNDRY_WORKER_ID"])
+@pytest.mark.parametrize("key", ["WORKER_MODE", "WORKER_QUEUES", "API_PORT", "OCCIPLAB_JOB_ID", "OCCIPLAB_WORKER_ID", "OCCIPLAB_RUN_DIR", "OCCIPLAB_MODEL_DIR"])
 def test_the_store_may_not_hold_a_process_key(key):
     assert key in PROCESS_KEYS
     with pytest.raises(SettingsSourceError, match="must not be in the store"):

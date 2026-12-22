@@ -187,15 +187,15 @@ def test_a_storage_credential_in_the_environment_stops_the_worker_before_anythin
 
 
 def test_the_run_folders_are_mapped_for_the_handlers(monkeypatch, tmp_path):
-    monkeypatch.setenv("FOUNDRY_RUN_DIR", str(tmp_path / "run"))
-    monkeypatch.setenv("FOUNDRY_CACHE_DIR", str(tmp_path / "cache"))
+    monkeypatch.setenv("OCCIPLAB_RUN_DIR", str(tmp_path / "run"))
+    monkeypatch.setenv("OCCIPLAB_CACHE_DIR", str(tmp_path / "cache"))
     worker_main.prepare_assigned_environment()
     import os
 
     assert os.environ["UPLOAD_DIR"] == str(tmp_path / "run")
     assert Path(os.environ["SAM2_VIDEO_CACHE_DIR"]) == tmp_path / "cache" / "videos"
     assert os.environ["WORKER_VIDEO_CACHE_PERSIST"] == "1"
-    monkeypatch.delenv("FOUNDRY_RUN_DIR")
+    monkeypatch.delenv("OCCIPLAB_RUN_DIR")
     with pytest.raises(SystemExit):
         worker_main.prepare_assigned_environment()
 
@@ -203,8 +203,8 @@ def test_the_run_folders_are_mapped_for_the_handlers(monkeypatch, tmp_path):
 def test_the_model_folder_becomes_the_checkpoint_folder_unless_one_is_set(monkeypatch, tmp_path):
     import os
 
-    monkeypatch.setenv("FOUNDRY_RUN_DIR", str(tmp_path / "run"))
-    monkeypatch.setenv("FOUNDRY_MODEL_DIR", str(tmp_path / "models"))
+    monkeypatch.setenv("OCCIPLAB_RUN_DIR", str(tmp_path / "run"))
+    monkeypatch.setenv("OCCIPLAB_MODEL_DIR", str(tmp_path / "models"))
     monkeypatch.delenv("SAM2_CHECKPOINT_DIR", raising=False)
     try:
         worker_main.prepare_assigned_environment()
@@ -279,3 +279,29 @@ def test_the_factory_can_be_pointed_at_a_kit_client_and_goes_back_afterwards():
         assert isinstance(worker_blob_client(), BrokeredBlobClient)  # no override left behind
     finally:
         set_assigned_context(None)
+
+
+# The retired spelling, built from parts so the leftover check does not allow it back by accident.
+_OLD = "FOUND" + "RY_"
+_NEW_IDS = ("OCCIPLAB_JOB_ID", "OCCIPLAB_ATTEMPT_ID", "OCCIPLAB_KIND", "OCCIPLAB_WORKER_ID")
+
+
+def test_only_the_old_run_folder_name_stops_the_worker_and_names_the_new_one(monkeypatch, tmp_path):
+    monkeypatch.delenv("OCCIPLAB_RUN_DIR", raising=False)
+    monkeypatch.setenv(_OLD + "RUN_DIR", str(tmp_path / "run"))
+    with pytest.raises(SystemExit) as stop:
+        worker_main.prepare_assigned_environment()
+    assert "OCCIPLAB_RUN_DIR" in str(stop.value)
+
+
+def test_only_the_old_id_names_stop_the_worker_and_name_the_new_ones(monkeypatch):
+    for name in _NEW_IDS:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("WORKER_API_URL", "https://api.example")
+    for suffix in ("JOB_ID", "ATTEMPT_ID", "KIND", "WORKER_ID"):
+        monkeypatch.setenv(_OLD + suffix, "x")
+    loaded = []
+    with pytest.raises(SystemExit) as stop:
+        worker_main.run_assigned_worker(lambda: loaded.append(1) or {})
+    assert all(name in str(stop.value) for name in _NEW_IDS)
+    assert loaded == []

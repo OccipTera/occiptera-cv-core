@@ -49,8 +49,8 @@ BOOTSTRAP_KEYS = frozenset({
 # What this process is rather than where the environment's resources are: set by compose or the deployment, never by a file or a store.
 PROCESS_KEYS = frozenset({
     "WORKER_MODE", "WORKER_QUEUES", "CUDA_VISIBLE_DEVICES", "API_HOST", "API_PORT", "UPLOAD_DIR",
-    "WORKER_LIVENESS_FILE", "FOUNDRY_RUN_DIR", "FOUNDRY_CACHE_DIR", "FOUNDRY_JOB_ID", "FOUNDRY_ATTEMPT_ID", "FOUNDRY_KIND",
-    "FOUNDRY_WORKER_ID",
+    "WORKER_LIVENESS_FILE", "OCCIPLAB_RUN_DIR", "OCCIPLAB_CACHE_DIR", "OCCIPLAB_JOB_ID", "OCCIPLAB_ATTEMPT_ID", "OCCIPLAB_KIND",
+    "OCCIPLAB_WORKER_ID", "OCCIPLAB_MODEL_DIR",
 })
 LOADED_MARKER = "CVF_SETTINGS_LOADED"
 KEYVAULT_REF_CONTENT_TYPE = "application/vnd.microsoft.appconfig.keyvaultref+json"
