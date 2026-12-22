@@ -105,17 +105,17 @@ def prepare_assigned_environment() -> None:
     holds the cached video, kept between runs (``WORKER_VIDEO_CACHE_PERSIST``), and the model folder holds model files. Must run before the handlers are imported,
     because they read these paths when they load.
     """
-    run_dir = env_str("FOUNDRY_RUN_DIR")
+    run_dir = env_str("OCCIPLAB_RUN_DIR")
     if not run_dir:
-        raise SystemExit("WORKER_MODE=assigned needs FOUNDRY_RUN_DIR")
+        raise SystemExit("WORKER_MODE=assigned needs OCCIPLAB_RUN_DIR")
     set_env("UPLOAD_DIR", run_dir)
-    cache_dir = env_str("FOUNDRY_CACHE_DIR")
+    cache_dir = env_str("OCCIPLAB_CACHE_DIR")
     if cache_dir:
         set_env("SAM2_VIDEO_CACHE_DIR", str(Path(cache_dir) / "videos"))
         set_env("WORKER_VIDEO_CACHE_PERSIST", "1")
     # The connector's per-role model folder, kept between runs: where a model file fetched on first use is kept, so it is
     # downloaded once per machine and not once per run.
-    model_dir = env_str("FOUNDRY_MODEL_DIR")
+    model_dir = env_str("OCCIPLAB_MODEL_DIR")
     if model_dir and not env_str("SAM2_CHECKPOINT_DIR"):
         set_env("SAM2_CHECKPOINT_DIR", str(Path(model_dir) / "checkpoints"))
 
@@ -132,11 +132,11 @@ def run_assigned_worker(handler_loader: HandlerLoader) -> int:
             "WORKER_MODE=assigned refuses to start: credential settings are present in the environment "
             f"({', '.join(leaked)}). A worker on a user's machine must not hold storage or queue credentials."
         )
-    job_id, attempt_id = env_str("FOUNDRY_JOB_ID"), env_str("FOUNDRY_ATTEMPT_ID")
-    kind, worker_id, api_url = env_str("FOUNDRY_KIND"), env_str("FOUNDRY_WORKER_ID"), env_str("WORKER_API_URL")
+    job_id, attempt_id = env_str("OCCIPLAB_JOB_ID"), env_str("OCCIPLAB_ATTEMPT_ID")
+    kind, worker_id, api_url = env_str("OCCIPLAB_KIND"), env_str("OCCIPLAB_WORKER_ID"), env_str("WORKER_API_URL")
     if not (job_id and attempt_id and kind and worker_id and api_url):
         raise SystemExit(
-            "WORKER_MODE=assigned needs FOUNDRY_JOB_ID, FOUNDRY_ATTEMPT_ID, FOUNDRY_KIND, FOUNDRY_WORKER_ID and WORKER_API_URL"
+            "WORKER_MODE=assigned needs OCCIPLAB_JOB_ID, OCCIPLAB_ATTEMPT_ID, OCCIPLAB_KIND, OCCIPLAB_WORKER_ID and WORKER_API_URL"
         )
     holder = TokenHolder(read_run_token())
     prepare_assigned_environment()
