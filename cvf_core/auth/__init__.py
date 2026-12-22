@@ -1,6 +1,6 @@
 """cvf_core.auth — the shared authentication pipeline for every backend service.
 
-Moved out of ``foundry_api.auth`` so the Tracking API, the Log Gateway and
+Moved out of ``occiplab_api.auth`` so the Tracking API, the Log Gateway and
 the Log Archiver all authenticate with the exact same code:
 
 - :mod:`cvf_core.auth.models` — ``User`` / ``ExternalIdentity`` dataclasses.
