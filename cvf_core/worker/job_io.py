@@ -184,9 +184,9 @@ def _publish_dataset(
     _write_job_log(
         log_file,
         job_id,
-        f"Published dataset to Blob Storage ({uploaded} file(s)).",
+        "Results saved.",
         event="dataset_published",
-        nats_event="worker.output",
+        nats_event="tracking.saved",
     )
 
 
@@ -227,7 +227,7 @@ def _resolve_video_local(request: dict, job_id: str, log_file: Path, tenant_id: 
                     _write_job_log(
                         log_file,
                         job_id,
-                        f"Reusing cached video {key_path.name}",
+                        "Video ready.",
                         event="video_cache_hit",
                         nats_event="tracking.video_downloaded",
                         tenant_id=tenant_id,
@@ -238,7 +238,7 @@ def _resolve_video_local(request: dict, job_id: str, log_file: Path, tenant_id: 
                 _write_job_log(
                     log_file,
                     job_id,
-                    f"Reusing cached video {key_path.name}",
+                    "Video ready.",
                     event="video_cache_hit",
                     nats_event="tracking.video_downloaded",
                     tenant_id=tenant_id,
@@ -251,9 +251,9 @@ def _resolve_video_local(request: dict, job_id: str, log_file: Path, tenant_id: 
     _write_job_log(
         log_file,
         job_id,
-        f"Downloading video {key_path.name} from Blob Storage…",
+        "Fetching the video…",
         event="video_download_start",
-        nats_event="worker.output",
+        nats_event="tracking.video_downloading",
         tenant_id=tenant_id,
     )
     # Read the ETag before the download: if the blob is replaced meanwhile, the sidecar names the older version,
@@ -265,7 +265,7 @@ def _resolve_video_local(request: dict, job_id: str, log_file: Path, tenant_id: 
     _write_job_log(
         log_file,
         job_id,
-        f"Downloaded video {key_path.name} ({cache_path.stat().st_size} bytes)",
+        "Video ready.",
         event="video_download_done",
         nats_event="tracking.video_downloaded",
         tenant_id=tenant_id,

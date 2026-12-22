@@ -1,7 +1,7 @@
 """A worker test environment: fake blob, worker settings and staging, no API import.
 
 The worker services' tests used to borrow the API suite's ``fake_container``
-fixture, which dragged ``foundry_api`` into every worker repository. This module
+fixture, which dragged the API package into every worker repository. This module
 is the worker-side replacement: :func:`make_worker_env` builds a
 :class:`WorkerTestEnv` over a temp tree, and :func:`make_dataset` writes the
 same minimal 2-frame/2-object dataset the API's training-route tests use,

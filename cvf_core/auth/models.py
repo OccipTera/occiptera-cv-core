@@ -5,7 +5,7 @@ Tracking API, the Log Gateway, the Log Archiver) can authenticate and
 resolve users through the same types without importing each other.
 
 These are plain dataclasses with no storage dependency: persistence
-mappings live in each service (``foundry_api.storage.entities``).
+mappings live in each service (the API's ``storage.entities``).
 """
 
 from __future__ import annotations

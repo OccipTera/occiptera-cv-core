@@ -1,6 +1,6 @@
 # occiptera-cv-core
 
-The code the CV Foundry API and its workers share. Install it from a release tag:
+The code the OccipLab API and its workers share. Install it from a release tag:
 
 ```
 pip install "occiptera-cv-core @ git+https://github.com/OccipTera/occiptera-cv-core.git@v0.8.0"
