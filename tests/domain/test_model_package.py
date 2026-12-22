@@ -125,7 +125,7 @@ REFUSED = {
             {**d["files"][1], "path": f"licence/f{i}.txt", "blob": f"models/package/licence/f{i}.txt"} for i in range(32)
         )
     ),
-    "too much text": mutate(lambda d: d.__setitem__("classNames", ["x" * 100] * 170)),
+    "too much text": mutate(lambda d: d.__setitem__("classNames", ["x" * 100] * 500)),
 }
 
 

@@ -34,7 +34,7 @@ MAX_FILES = 32
 MAX_CLASS_NAMES = 1000
 MAX_CLASS_NAME = 100
 MAX_METRICS = 64
-MAX_STRING_BYTES = 16 * 1024
+MAX_STRING_BYTES = 48 * 1024
 _MAX_EXACT = 2 ** 53
 _MAX_TEXT = 200
 _MAX_INPUT_SIZE = 16384
@@ -317,7 +317,7 @@ def parse_manifest(raw: Any) -> dict[str, Any] | None:
     ``raw`` is untrusted bytes. Refused: more than 64 KiB, not UTF-8 JSON, NaN or Infinity, a repeated key,
     another schema or version, a wrong type anywhere (a boolean is not a number), a path or blob outside the
     package rules, a bad checksum, more than 32 files, a repeated path, not exactly one weights entry, exports
-    other than ``[]``, too many or too long class names, too many or malformed metrics, or more than 16 KiB of
+    other than ``[]``, too many or too long class names, too many or malformed metrics, or more than 48 KiB of
     text in all.
     """
     try:
