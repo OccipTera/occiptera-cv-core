@@ -52,6 +52,11 @@ class FakeBlobServer:
             blob = self._blobs.get(container, {}).get(name)
             return None if blob is None else bytes(blob["data"])
 
+    def content_type(self, container: str, name: str) -> str | None:
+        with self._lock:
+            blob = self._blobs.get(container, {}).get(name)
+            return None if blob is None else blob["content_type"]
+
     def etag(self, container: str, name: str) -> str | None:
         with self._lock:
             blob = self._blobs.get(container, {}).get(name)
@@ -209,6 +214,10 @@ class FakeBlobServer:
                     # Real storage reads only <BlockList><Latest>id</Latest>...</BlockList>; anything else is a 400.
                     import re
 
+                    if self.headers.get("x-ms-blob-type"):
+                        # Real storage refuses this Put Block List header (HTTP 400 InvalidHeaderValue).
+                        self._send(400)
+                        return
                     text = body.decode("utf-8")
                     ids = re.findall(r"<Latest>(.*?)</Latest>", text)
                     if not re.fullmatch(r"(<\?xml[^>]*\?>)?<BlockList>(<Latest>[^<]*</Latest>)+</BlockList>", text):
@@ -219,7 +228,7 @@ class FakeBlobServer:
                         data = b"".join(staged[bid] for bid in ids)
                         server._blobs.setdefault(container, {})[name] = {
                             "data": data,
-                            "content_type": self.headers.get("Content-Type"),
+                            "content_type": self.headers.get("x-ms-blob-content-type"),
                             "etag": server._etag(data),
                         }
                         server._blocks.get(container, {}).pop(name, None)
