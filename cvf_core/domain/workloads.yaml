@@ -93,3 +93,4 @@ workloads:
   quality.run:     { runtime: media, targets: [cloud] }
   dataset.prepare: { runtime: media, targets: [cloud] }
   dataset.export:  { runtime: media, targets: [cloud] }
+  dataset.health:  { runtime: media, targets: [cloud] }

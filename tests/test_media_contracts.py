@@ -102,3 +102,16 @@ def test_the_new_tunables_and_their_bounds():
         with pytest.raises(ValueError, match=name):
             load_tunables({name: value})
     assert "| `PLAYBACK_COPY_ENABLED` | bool | `false` |" in render_reference()
+
+
+def test_the_dataset_health_tunables_and_their_bounds():
+    t = load_tunables({})
+    assert (t.health_auto_start, t.health_max_active_per_user, t.health_max_failed_per_version, t.health_max_seconds) == (True, 2, 3, 1200)
+    assert load_tunables({"HEALTH_AUTO_START": "false"}).health_auto_start is False
+    assert load_tunables({"HEALTH_MAX_ACTIVE_PER_USER": "0"}).health_max_active_per_user == 0
+    for name, bad in (("HEALTH_MAX_ACTIVE_PER_USER", "-1"), ("HEALTH_MAX_FAILED_PER_VERSION", "0"), ("HEALTH_MAX_SECONDS", "10"), ("HEALTH_MAX_SECONDS", "99999")):
+        with pytest.raises(Exception, match=name):
+            load_tunables({name: bad})
+    reference = render_reference()
+    for env in ("HEALTH_AUTO_START", "HEALTH_MAX_ACTIVE_PER_USER", "HEALTH_MAX_FAILED_PER_VERSION", "HEALTH_MAX_SECONDS"):
+        assert f"`{env}`" in reference

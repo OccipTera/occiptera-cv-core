@@ -64,7 +64,7 @@ def make_dataset(env: WorkerTestEnv, job_id: str, *, with_overrides: bool = Fals
     Same content as the API suite's training-route dataset: the draft is written
     through the staging area into the dataset container, then (unless
     ``publish_version`` is off) frozen with :func:`build_version` as
-    ``dsv_test00000001``. Returns the local draft directory.
+    ``dsv_000000000001``. Returns the local draft directory.
     """
     dataset_dir = Path(env.settings.upload_dir) / "tracking" / job_id
     (dataset_dir / "masks").mkdir(parents=True)
@@ -124,6 +124,6 @@ def make_dataset(env: WorkerTestEnv, job_id: str, *, with_overrides: bool = Fals
             env.blob_client,
             dataset_container=env.settings.blob.dataset_container,
             version_container=env.settings.blob.dataset_version_container,
-            job_id=job_id, version_id="dsv_test00000001", number=1, val_share=0.2, seed=42,
+            job_id=job_id, version_id="dsv_000000000001", number=1, val_share=0.2, seed=42,
         )
     return dataset_dir

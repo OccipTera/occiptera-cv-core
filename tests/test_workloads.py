@@ -40,7 +40,7 @@ def test_the_offloadable_kinds_are_tracking_reanchor_training_and_export():
 
 
 def test_a_kind_without_machine_is_never_offloadable():
-    for kind in (JobKind.MEDIA_PROBE, JobKind.MEDIA_PLAYBACK, JobKind.QUALITY_RUN, JobKind.DATASET_PREPARE, JobKind.DATASET_EXPORT):
+    for kind in (JobKind.MEDIA_PROBE, JobKind.MEDIA_PLAYBACK, JobKind.QUALITY_RUN, JobKind.DATASET_PREPARE, JobKind.DATASET_EXPORT, JobKind.DATASET_HEALTH):
         assert not offloadable(kind)
         assert "machine" not in descriptor(kind).targets
 
@@ -132,6 +132,7 @@ def test_an_offloadable_kind_missing_a_required_field_is_refused():
           dataset.prepare: {runtime: media, targets: [cloud]}
           dataset.export: {runtime: media, targets: [cloud]}
           model.export: {runtime: training, targets: [cloud]}
+          dataset.health: {runtime: media, targets: [cloud]}
     """)
     with pytest.raises(ValueError, match="must declare \\['resources'\\]"):
         parse_workloads(text)
@@ -169,6 +170,7 @@ def test_a_cloud_only_kind_with_resources_is_refused():
           dataset.prepare: {runtime: media, targets: [cloud]}
           dataset.export: {runtime: media, targets: [cloud]}
           model.export: {runtime: training, targets: [cloud]}
+          dataset.health: {runtime: media, targets: [cloud]}
     """)
     with pytest.raises(ValueError, match="must not declare \\['resources'\\]"):
         parse_workloads(text)
@@ -190,6 +192,7 @@ def test_an_unknown_key_is_rejected():
           dataset.prepare: {runtime: media, targets: [cloud]}
           dataset.export: {runtime: media, targets: [cloud]}
           model.export: {runtime: training, targets: [cloud]}
+          dataset.health: {runtime: media, targets: [cloud]}
     """)
     with pytest.raises(ValueError, match="unknown keys"):
         parse_workloads(text)
@@ -212,6 +215,7 @@ def test_a_kind_without_a_descriptor_is_refused():
           quality.run: {runtime: media, targets: [cloud]}
           dataset.export: {runtime: media, targets: [cloud]}
           model.export: {runtime: training, targets: [cloud]}
+          dataset.health: {runtime: media, targets: [cloud]}
     """)
     with pytest.raises(ValueError, match="dataset.prepare"):
         parse_workloads(text)
@@ -238,6 +242,7 @@ def test_a_machine_only_kind_with_a_queue_entry_is_refused(monkeypatch):
           dataset.prepare: {runtime: media, targets: [cloud]}
           dataset.export: {runtime: media, targets: [cloud]}
           model.export: {runtime: training, targets: [cloud]}
+          dataset.health: {runtime: media, targets: [cloud]}
     """)
     with pytest.raises(ValueError, match="never runs in the cloud but has a queue entry"):
         parse_workloads(text)
@@ -273,6 +278,7 @@ def test_a_prefix_template_must_end_in_a_slash():
           dataset.prepare: {runtime: media, targets: [cloud]}
           dataset.export: {runtime: media, targets: [cloud]}
           model.export: {runtime: training, targets: [cloud]}
+          dataset.health: {runtime: media, targets: [cloud]}
     """)
     with pytest.raises(ValueError, match="end in '/'"):
         parse_workloads(text)
@@ -282,3 +288,11 @@ def test_the_shipped_file_is_valid_and_cached():
     parsed = parse_workloads(WORKLOADS_PATH.read_text(encoding="utf-8"))
     assert parsed == load_workloads()
     assert load_workloads() is load_workloads()
+
+
+def test_dataset_health_runs_on_the_media_queue_in_the_cloud_only():
+    assert JobKind.DATASET_HEALTH.value == "dataset.health"
+    assert QUEUE_FOR_KIND[JobKind.DATASET_HEALTH] == "jobs-media"
+    d = descriptor(JobKind.DATASET_HEALTH)
+    assert d.runtime == "media" and d.targets == ("cloud",)
+    assert not offloadable(JobKind.DATASET_HEALTH)

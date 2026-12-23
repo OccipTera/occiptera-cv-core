@@ -210,6 +210,8 @@ def test_upload_bytes_over_the_threshold_uses_blocks(env, monkeypatch):
     list_puts = [request for request in put_requests if "comp=blocklist" in request]
     assert len(block_puts) == len(data) // 32 + (1 if len(data) % 32 else 0)
     assert len(list_puts) == 1
+    # The blob keeps its own content type (the list body's XML type must not replace it), and the list carries no Put Blob header.
+    assert blob.content_type("datasets", key) == "application/octet-stream"
 
 
 def test_upload_stream_without_hint_uses_blocks_when_large(env, monkeypatch):
