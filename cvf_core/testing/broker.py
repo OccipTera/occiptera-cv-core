@@ -206,10 +206,14 @@ class FakeBlobServer:
                     self._send(201)
                     return
                 if query.get("comp") == ["blocklist"]:
-                    # <blocklist><Block>id</Block>...</blocklist>
+                    # Real storage reads only <BlockList><Latest>id</Latest>...</BlockList>; anything else is a 400.
                     import re
 
-                    ids = re.findall(r"<Block>(.*?)</Block>", body.decode("utf-8"))
+                    text = body.decode("utf-8")
+                    ids = re.findall(r"<Latest>(.*?)</Latest>", text)
+                    if not re.fullmatch(r"(<\?xml[^>]*\?>)?<BlockList>(<Latest>[^<]*</Latest>)+</BlockList>", text):
+                        self._send(400)
+                        return
                     with server._lock:
                         staged = server._blocks.get(container, {}).get(name, {})
                         data = b"".join(staged[bid] for bid in ids)

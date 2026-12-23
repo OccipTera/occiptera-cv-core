@@ -515,7 +515,8 @@ class BrokeredBlobClient:
             index += 1
         if size_hint is not None and written != size_hint:
             raise BlobStorageError(f"upload of {log_url(link)} sent {written} of {size_hint} bytes")
-        payload = "<blocklist>" + "".join(f"<Block>{bid}</Block>" for bid in block_ids) + "</blocklist>"
+        # Storage reads only this shape (a BlockList of Latest entries); any other element name is refused with HTTP 400.
+        payload = '<?xml version="1.0" encoding="utf-8"?><BlockList>' + "".join(f"<Latest>{bid}</Latest>" for bid in block_ids) + "</BlockList>"
         response = self._put(
             f"{link}{'&' if '?' in link else '?'}comp=blocklist",
             payload.encode("utf-8"),
