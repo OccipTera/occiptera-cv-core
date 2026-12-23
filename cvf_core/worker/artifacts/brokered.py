@@ -76,6 +76,19 @@ def _parse_iso(value: Any) -> datetime | None:
     return parsed
 
 
+def _block_list_headers(upload_headers: dict[str, str]) -> dict[str, str]:
+    """The headers of Put Block List: its body is XML, and the blob's own content type travels as ``x-ms-blob-content-type``.
+
+    ``x-ms-blob-type`` belongs to Put Blob only: storage answers a Put Block List that carries it with HTTP 400 InvalidHeaderValue
+    (checked against the real service).
+    """
+    headers = {"Content-Type": "application/xml"}
+    blob_content_type = upload_headers.get("Content-Type")
+    if blob_content_type:
+        headers["x-ms-blob-content-type"] = blob_content_type
+    return headers
+
+
 class _HeldLinks:
     """The signed links a ``prepare`` call asked for, kept until shortly before they expire.
 
@@ -520,7 +533,7 @@ class BrokeredBlobClient:
         response = self._put(
             f"{link}{'&' if '?' in link else '?'}comp=blocklist",
             payload.encode("utf-8"),
-            headers={**headers, "Content-Type": "application/xml"},
+            headers=_block_list_headers(headers),
         )
         try:
             if response.status_code >= 400:
