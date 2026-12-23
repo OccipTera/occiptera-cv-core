@@ -16,10 +16,10 @@ video, calls ``frame_hashes`` on each kept grayscale frame and hands the hashes 
 
 from __future__ import annotations
 
+import bisect
 import json
 import math
 import re
-import warnings
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -77,6 +77,8 @@ MAX_FILE_BYTES = 16 * 1024 * 1024
 # Pairs of near-identical hashes the grouping examines before it stops and says the count is a lower bound.
 MAX_GROUP_EDGES = 5_000_000
 _TILE_COLUMNS = 2048
+# Masks are 1-bit, grayscale or palette PNGs; anything else (RGB, CMYK, 16-bit) is not a mask this check decodes.
+_MASK_MODES = ("1", "L", "P")
 
 _LABEL_FILE = re.compile(r"^(\d{6})\.txt$")
 _MASK_FILE = re.compile(r"^(\d{6})_obj(\d+)\.png$")
@@ -335,7 +337,7 @@ def _parse_row(line: str) -> tuple[int, float, float, float, float] | None:
         values = tuple(float(p) for p in parts[1:5])
     except ValueError:
         return None
-    if not all(math.isfinite(v) for v in values):
+    if not 0 <= cls <= MAX_NUMBER or not all(math.isfinite(v) for v in values):
         return None
     return cls, values[0], values[1], values[2], values[3]
 
@@ -465,7 +467,8 @@ def _check_split_neighbours(ctx: _Ctx) -> _Result:
 
 def _object_frames(ctx: _Ctx) -> dict[int, set[int]]:
     """Object id -> the split frames it appears in: from the mask file names, else from ``objects.json`` start frames."""
-    wanted = set(ctx.split_frames)
+    ordered = ctx.split_frames
+    wanted = set(ordered)
     found: dict[int, set[int]] = {}
     if ctx.mask_files:
         for frame, objects in ctx.mask_files.items():
@@ -479,7 +482,9 @@ def _object_frames(ctx: _Ctx) -> dict[int, set[int]]:
             continue
         start = obj.get("start_frame") if isinstance(obj.get("start_frame"), int) else 0
         end = obj.get("end_frame") if isinstance(obj.get("end_frame"), int) and not isinstance(obj.get("end_frame"), bool) else None
-        frames = {f for f in wanted if f >= start and (end is None or f <= end)}
+        lo = bisect.bisect_left(ordered, start)
+        hi = len(ordered) if end is None else bisect.bisect_right(ordered, end)
+        frames = set(ordered[lo:hi])
         if frames:
             found[object_id] = frames
     return found
@@ -701,14 +706,12 @@ def _mask_state(path: Path, size: tuple[int, int]) -> str:
     The size comes from the file header and is compared before any pixel is decoded.
     """
     try:
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", Image.DecompressionBombWarning)
-            with Image.open(path) as image:
-                width, height = image.size
-                if width * height > MAX_MASK_PIXELS or (size[0] and size[1] and (width, height) != size):
-                    return "unusable"
-                pixels = int(np.count_nonzero(np.asarray(image.convert("L"))))
-    except (OSError, ValueError, Image.DecompressionBombError):
+        with Image.open(path, formats=["PNG"]) as image:
+            width, height = image.size
+            if image.mode not in _MASK_MODES or width * height > MAX_MASK_PIXELS or (size[0] and size[1] and (width, height) != size):
+                return "unusable"
+            pixels = int(np.count_nonzero(np.asarray(image.convert("L"))))
+    except (OSError, ValueError, Image.DecompressionBombError, Image.DecompressionBombWarning):
         return "unusable"
     if pixels == 0:
         return "empty"
@@ -718,11 +721,9 @@ def _mask_state(path: Path, size: tuple[int, int]) -> str:
 def _frame_size_from(path: Path) -> tuple[int, int]:
     """The header size of one mask, or (0, 0) when it cannot be read or is over the pixel cap."""
     try:
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", Image.DecompressionBombWarning)
-            with Image.open(path) as first:
-                width, height = first.size
-    except (OSError, ValueError, Image.DecompressionBombError):
+        with Image.open(path, formats=["PNG"]) as first:
+            width, height = first.size
+    except (OSError, ValueError, Image.DecompressionBombError, Image.DecompressionBombWarning):
         return 0, 0
     return (width, height) if width * height <= MAX_MASK_PIXELS else (0, 0)
 

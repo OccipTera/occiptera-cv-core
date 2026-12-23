@@ -97,15 +97,15 @@ def dataset_key(job_id: str, rel_path: str) -> str:
     return f"{job_id}/{rel}"
 
 
-_VERSION_ID = re.compile(r"^dsv_[0-9a-f]{12}$")
+_VERSION_ID = re.compile(r"dsv_[0-9a-f]{12}")
 
 
-_PLAIN_SEGMENT = re.compile(r"^[^\s\x00-\x1f\x7f/\\]+$")
+_PLAIN_SEGMENT = re.compile(r"[^\s\x00-\x1f\x7f/\\]+")
 
 
 def _plain_id(value: str, what: str) -> str:
     """An id that is exactly one path segment: not empty, no ``/`` or ``\\``, no whitespace or control character, not ``..``."""
-    if not isinstance(value, str) or not _PLAIN_SEGMENT.match(value) or value == "." or ".." in value:
+    if not isinstance(value, str) or not _PLAIN_SEGMENT.fullmatch(value) or value == "." or ".." in value:
         raise ValueError(f"Invalid {what}")
     return value
 
@@ -113,7 +113,7 @@ def _plain_id(value: str, what: str) -> str:
 def _version_ids(job_id: str, version_id: str) -> None:
     _plain_id(job_id, "job id")
     _plain_id(version_id, "version id")
-    if not _VERSION_ID.match(version_id):
+    if not _VERSION_ID.fullmatch(version_id):
         raise ValueError("Invalid version id")
 
 

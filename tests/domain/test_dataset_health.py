@@ -565,3 +565,32 @@ def test_an_objects_end_frame_limits_where_the_object_is(tmp_path):
     assert by_id(dh.analyse_version(root))["split-tracks"]["status"] == "passed"
     (root / "objects.json").write_text(json.dumps([{"object_id": 1, "class_id": 0, "start_frame": 0, "end_frame": None}]))
     assert by_id(dh.analyse_version(root))["split-tracks"]["status"] == "warning"
+
+
+def test_a_class_id_out_of_range_is_an_unreadable_row_not_an_error(tmp_path):
+    root = make_version(tmp_path / "v", [0, 1], [10], boxes={0: ["99999999999 0.5 0.5 0.3 0.3", "-1 0.5 0.5 0.3 0.3", "0 0.5 0.5 0.3 0.3"]}, masks=False)
+    analysis = dh.analyse_version(root)
+    assert by_id(analysis)["box-sanity"]["count"] == 2
+    assert all(c["id"] <= dh.MAX_NUMBER for c in analysis["classes"])
+    dh.build_health_document(JOB, VERSION, analysis)
+
+
+def test_only_one_bit_gray_or_palette_pngs_are_masks(tmp_path):
+    root = make_version(tmp_path / "v", [0, 1], [10])
+    Image.fromarray(np.full((H, W, 3), 255, dtype=np.uint8)).save(root / "masks" / "000000_obj1.png")
+    Image.fromarray(np.full((H, W), 255, dtype=np.uint8)).convert("1").save(root / "masks" / "000001_obj1.png")
+    (root / "masks" / "000010_obj1.png").write_bytes(b"\xff\xd8\xff\xe0 not a png")
+    flagged = {f["frame"]: f["reasons"] for f in dh.analyse_version(root)["flagged"]}
+    assert flagged[0] == ["Unusable mask"] and flagged[10] == ["Unusable mask"]
+    assert 1 not in flagged
+
+
+def test_a_trailing_newline_is_refused_in_an_id():
+    from cvf_core.blob import keys
+
+    with pytest.raises(ValueError):
+        keys.version_health_key(JOB, VERSION + "\n")
+    with pytest.raises(ValueError):
+        keys.version_health_key(JOB + "\n", VERSION)
+    with pytest.raises(ValueError):
+        keys.kept_video_key(JOB, "clip.mp4\n")
