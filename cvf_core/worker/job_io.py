@@ -190,6 +190,10 @@ def _publish_dataset(
     )
 
 
+# Folder of kept copies inside a job's cache folder. A leading dot cannot be an upload name (names are a guid and an extension).
+KEPT_COPY_CACHE_DIR = ".kept-copy"
+
+
 def _resolve_video_local(request: dict, job_id: str, log_file: Path, tenant_id: str | None = None) -> str:
     """Resolve the job's video to a local file path the worker can read.
 
@@ -207,7 +211,7 @@ def _resolve_video_local(request: dict, job_id: str, log_file: Path, tenant_id: 
         # The copy kept with a published version: ``{job}/source/{file}``, and only in the version container.
         if container != load_worker_settings().blob.dataset_version_container:
             raise ValueError(f"Invalid job-scoped video key for job {job_id}")
-        cache_path = VIDEO_CACHE_DIR / job_id / "source" / key_path.name
+        cache_path = VIDEO_CACHE_DIR / job_id / KEPT_COPY_CACHE_DIR / key_path.name
     elif len(key_path.parts) == 2:
         cache_path = VIDEO_CACHE_DIR / job_id / key_path.name
     else:
@@ -290,7 +294,7 @@ def _remove_cached_video(request: dict, job_id: str) -> None:
     key_path = PurePosixPath(str(request.get("video_key", "")))
     kept_copy = len(key_path.parts) == 3 and key_path.parts[1] == "source"
     if key_path.parts and key_path.parts[0] == job_id and (len(key_path.parts) == 2 or kept_copy):
-        cache_path = VIDEO_CACHE_DIR / job_id / ("source" if kept_copy else "") / key_path.name
+        cache_path = VIDEO_CACHE_DIR / job_id / (KEPT_COPY_CACHE_DIR if kept_copy else "") / key_path.name
         cache_path.unlink(missing_ok=True)
         _etag_sidecar_path(cache_path).unlink(missing_ok=True)
         try:

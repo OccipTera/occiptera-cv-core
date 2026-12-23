@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import math
 import re
+import warnings
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -67,7 +68,15 @@ _TIMELINE_BINS = 60
 _OBJECT_BINS = 21  # 0 to 19 boxes, then "20 or more"
 _BOX_AREA_EDGES = [float(f"{e:.6g}") for e in np.logspace(-4, 0, 13)]  # share of the frame, 0.01% to 100%
 _MASK_READ_THREADS = 8
-_MASK_MAX_PIXELS = 100_000_000
+# One mask is decoded to a byte per pixel (plus a grayscale copy). The header's size is compared to this before any decode,
+# and the threads are scaled so that all masks in flight together stay inside the budget.
+MAX_MASK_PIXELS = 64_000_000
+_MASK_PIXEL_BUDGET = 256_000_000
+# The version's JSON and label files are small; a bigger one is treated as unreadable instead of being read whole.
+MAX_FILE_BYTES = 16 * 1024 * 1024
+# Pairs of near-identical hashes the grouping examines before it stops and says the count is a lower bound.
+MAX_GROUP_EDGES = 5_000_000
+_TILE_COLUMNS = 2048
 
 _LABEL_FILE = re.compile(r"^(\d{6})\.txt$")
 _MASK_FILE = re.compile(r"^(\d{6})_obj(\d+)\.png$")
@@ -133,34 +142,49 @@ def hamming(a: int, b: int) -> int:
     return bin(a ^ b).count("1")
 
 
+def _distances(block: np.ndarray, columns: np.ndarray) -> np.ndarray:
+    """Hamming distances (uint8) between each hash of ``block`` and each of ``columns``."""
+    xor = block[:, None] ^ columns[None, :]
+    return _POPCOUNT[xor.view(np.uint8).reshape(xor.shape + (8,))].sum(axis=-1, dtype=np.uint8)
+
+
 def near_duplicate_pairs(
     hashes: np.ndarray, distance: int = HASH_DISTANCE, others: np.ndarray | None = None, chunk: int = 512
 ) -> list[tuple[int, int]]:
-    """Index pairs whose 64-bit hashes differ in at most ``distance`` bits.
+    """Index pairs whose 64-bit hashes differ in at most ``distance`` bits, as a list.
 
     One array: every pair ``(i, j)`` with ``i < j``. Two arrays: every ``(i, j)`` with ``i`` from the first and ``j`` from
-    ``others``. Compared in chunks of 512 rows with a 256-entry popcount table, so memory stays bounded and nothing depends
-    on ``np.bitwise_count``.
+    ``others``. The list holds every pair, so it is for small inputs and for tests; the checks use ``near_duplicate_groups``
+    and ``nearest_matches``, which never build it. Compared in tiles with a 256-entry popcount table, so nothing depends on
+    ``np.bitwise_count``.
     """
     left = np.ascontiguousarray(hashes, dtype=np.uint64)
     right = left if others is None else np.ascontiguousarray(others, dtype=np.uint64)
     pairs: list[tuple[int, int]] = []
     for start in range(0, len(left), chunk):
         block = left[start:start + chunk]
-        xor = block[:, None] ^ right[None, :]
-        counts = _POPCOUNT[xor.view(np.uint8).reshape(xor.shape + (8,))].sum(axis=-1, dtype=np.uint16)
-        rows, cols = np.nonzero(counts <= distance)
-        for r, c in zip(rows.tolist(), cols.tolist()):
-            i = start + r
-            if others is None and c <= i:
-                continue
-            pairs.append((i, c))
+        for col in range(0, len(right), _TILE_COLUMNS):
+            rows, cols = np.nonzero(_distances(block, right[col:col + _TILE_COLUMNS]) <= distance)
+            for r, c in zip(rows.tolist(), cols.tolist()):
+                i, j = start + r, col + c
+                if others is None and j <= i:
+                    continue
+                pairs.append((i, j))
     return pairs
 
 
-def duplicate_groups(count: int, pairs: list[tuple[int, int]]) -> list[list[int]]:
-    """Groups of two or more items joined by ``pairs`` (union-find), each sorted, largest first."""
-    parent = list(range(count))
+def near_duplicate_groups(
+    hashes: np.ndarray, distance: int = HASH_DISTANCE, max_edges: int = MAX_GROUP_EDGES, chunk: int = 512
+) -> tuple[list[list[int]], bool]:
+    """Groups of two or more hashes joined by near-duplicate pairs, and whether the search finished.
+
+    Identical hashes are merged first, so a static video costs one hash. The pair list is never built: each tile of the
+    comparison is folded straight into a union-find. After ``max_edges`` pairs the search stops and returns the groups found
+    so far with ``False`` (their sizes are then lower bounds). Each group is sorted; the largest come first.
+    """
+    values = np.ascontiguousarray(hashes, dtype=np.uint64)
+    unique, inverse = np.unique(values, return_inverse=True)
+    parent = list(range(len(unique)))
 
     def find(x: int) -> int:
         while parent[x] != x:
@@ -168,24 +192,82 @@ def duplicate_groups(count: int, pairs: list[tuple[int, int]]) -> list[list[int]
             x = parent[x]
         return x
 
-    for a, b in pairs:
-        ra, rb = find(a), find(b)
-        if ra != rb:
-            parent[max(ra, rb)] = min(ra, rb)
+    edges = 0
+    complete = True
+    for start in range(0, len(unique), chunk):
+        block = unique[start:start + chunk]
+        for col in range(start, len(unique), _TILE_COLUMNS):
+            rows, cols = np.nonzero(_distances(block, unique[col:col + _TILE_COLUMNS]) <= distance)
+            keep = (cols + col) > (rows + start)
+            rows, cols = rows[keep] + start, cols[keep] + col
+            edges += len(rows)
+            if edges > max_edges:
+                complete = False
+                break
+            for a, b in zip(rows.tolist(), cols.tolist()):
+                ra, rb = find(a), find(b)
+                if ra != rb:
+                    parent[max(ra, rb)] = min(ra, rb)
+        if not complete:
+            break
     members: dict[int, list[int]] = {}
-    for i in range(count):
-        members.setdefault(find(i), []).append(i)
+    for i, root in enumerate(inverse.reshape(-1).tolist()):
+        members.setdefault(find(root), []).append(i)
     groups = [sorted(g) for g in members.values() if len(g) > 1]
     groups.sort(key=lambda g: (-len(g), g[0]))
-    return groups
+    return groups, complete
+
+
+def nearest_matches(
+    queries: np.ndarray, references: np.ndarray, distance: int = HASH_DISTANCE,
+    query_ids: np.ndarray | None = None, reference_ids: np.ndarray | None = None, chunk: int = 512,
+) -> dict[int, tuple[int, int]]:
+    """For each query within ``distance`` bits of a reference: ``{query index: (reference index, bits)}``, the nearest one.
+
+    Ties go to the lowest reference index. When both id arrays are given, a reference with the same id as the query is
+    ignored (the same frame in both splits). Keeps one best match per query, so memory does not grow with the matches.
+    """
+    left = np.ascontiguousarray(queries, dtype=np.uint64)
+    right = np.ascontiguousarray(references, dtype=np.uint64)
+    found: dict[int, tuple[int, int]] = {}
+    if not len(left) or not len(right):
+        return found
+    for start in range(0, len(left), chunk):
+        block = left[start:start + chunk]
+        best = np.full(len(block), 255, dtype=np.int32)
+        best_at = np.zeros(len(block), dtype=np.int64)
+        for col in range(0, len(right), _TILE_COLUMNS):
+            dist = _distances(block, right[col:col + _TILE_COLUMNS]).astype(np.int32)
+            if query_ids is not None and reference_ids is not None:
+                dist[query_ids[start:start + chunk][:, None] == reference_ids[col:col + _TILE_COLUMNS][None, :]] = 255
+            at = dist.argmin(axis=1)
+            low = dist[np.arange(len(block)), at]
+            better = low < best
+            best[better], best_at[better] = low[better], at[better] + col
+        for r in np.nonzero(best <= distance)[0].tolist():
+            found[start + r] = (int(best_at[r]), int(best[r]))
+    return found
 
 
 # --- Reading a version ---------------------------------------------------------------------------------------------------
 
-def _read_json(path: Path) -> Any:
+def _read_text(path: Path) -> str | None:
+    """The whole text of a small file, or None when it is missing, unreadable or over ``MAX_FILE_BYTES``."""
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        if path.stat().st_size > MAX_FILE_BYTES:
+            return None
+        return path.read_text(encoding="utf-8")
     except (OSError, ValueError):
+        return None
+
+
+def _read_json(path: Path) -> Any:
+    text = _read_text(path)
+    if text is None:
+        return None
+    try:
+        return json.loads(text)
+    except (ValueError, RecursionError):
         return None
 
 
@@ -291,11 +373,9 @@ def _load(version_dir: Path, hashes: dict[int, tuple[int, int]] | None, frames_r
             ctx.label_frames.append(number)
             rows: list[tuple[int, float, float, float, float]] = []
             bad = 0
-            try:
-                text = path.read_text(encoding="utf-8")
-            except (OSError, ValueError):
-                text = ""
-                bad = 1
+            text = _read_text(path)
+            if text is None:
+                text, bad = "", 1
             for line in text.splitlines():
                 if not line.strip():
                     continue
@@ -398,7 +478,8 @@ def _object_frames(ctx: _Ctx) -> dict[int, set[int]]:
         if not isinstance(object_id, int) or isinstance(object_id, bool):
             continue
         start = obj.get("start_frame") if isinstance(obj.get("start_frame"), int) else 0
-        frames = {f for f in wanted if f >= start}
+        end = obj.get("end_frame") if isinstance(obj.get("end_frame"), int) and not isinstance(obj.get("end_frame"), bool) else None
+        frames = {f for f in wanted if f >= start and (end is None or f <= end)}
         if frames:
             found[object_id] = frames
     return found
@@ -416,7 +497,7 @@ def _check_split_tracks(ctx: _Ctx) -> _Result:
     ctx.leakage["tracksInBothSplits"] = both
     if total == 0:
         return _Result("skipped", "No object appears in the frames of this version.")
-    approximate = "" if ctx.mask_files else " (from the objects list, which gives where each object starts)"
+    approximate = "" if ctx.mask_files else " (from the objects list, which gives where each object starts and, when known, ends)"
     if both:
         verb = "has" if both == 1 else "have"
         who = ("The only object" if total == 1 else f"All {_num(total)} objects") if both == total else f"{_num(both)} of {_num(total)} objects"
@@ -447,14 +528,10 @@ def _check_near_across(ctx: _Ctx) -> _Result:
     val_frames, val_hashes = _ordered_hashes(ctx, ctx.val)
     if not train_frames or not val_frames:
         return _Result("skipped", "No validation or training frame could be read from the video.")
-    nearest: dict[int, tuple[int, int]] = {}
-    for i, j in near_duplicate_pairs(val_hashes, HASH_DISTANCE, train_hashes):
-        vf, tf = val_frames[i], train_frames[j]
-        d = hamming(int(val_hashes[i]), int(train_hashes[j]))
-        if vf == tf:
-            continue
-        if vf not in nearest or (d, tf) < (nearest[vf][1], nearest[vf][0]):
-            nearest[vf] = (tf, d)
+    matches = nearest_matches(
+        val_hashes, train_hashes, HASH_DISTANCE, np.asarray(val_frames), np.asarray(train_frames)
+    )
+    nearest = {val_frames[i]: (train_frames[j], d) for i, (j, d) in matches.items()}
     count, total = len(nearest), len(val_frames)
     ctx.leakage["valNearTrain"] = count
     warn = count >= NEAR_COPY_WARN_SHARE * total
@@ -477,11 +554,13 @@ def _check_near_within(ctx: _Ctx) -> _Result:
     groups_out: list[dict] = []
     distinct = {"train": 0, "val": 0}
     total_groups = 0
+    complete = True
     covered = 0
     sides = (("train", ctx.train), ("val", ctx.val)) if ctx.train or ctx.val else (("train", ctx.label_frames),)
     for name, frames in sides:
         used, hashes = _ordered_hashes(ctx, frames)
-        groups = duplicate_groups(len(used), near_duplicate_pairs(hashes, HASH_DISTANCE)) if len(used) > 1 else []
+        groups, done = near_duplicate_groups(hashes, HASH_DISTANCE) if len(used) > 1 else ([], True)
+        complete = complete and done
         distinct[name] = len(used) - sum(len(g) - 1 for g in groups)
         total_groups += len(groups)
         covered += sum(len(g) for g in groups)
@@ -501,9 +580,11 @@ def _check_near_within(ctx: _Ctx) -> _Result:
     if total_groups == 0:
         return _Result("passed", "No frames within a split are near-identical.", "", 0, seen)
     views = distinct["train"] + distinct["val"]
+    at_least = "" if complete else "at least "
     return _Result(
         "note",
-        f"{_num(covered)} frames form {_count(total_groups, 'group')} of near-identical frames: about {_count(views, 'distinct view')}.",
+        f"{_num(covered)} frames form {at_least}{_count(total_groups, 'group')} of near-identical frames: about {_count(views, 'distinct view')}"
+        + ("." if complete else " or fewer (the search stopped early because so many frames are alike)."),
         "A small number of distinct views means more frames did not add more information.",
         total_groups, seen,
     )
@@ -615,35 +696,47 @@ def _check_empty_frames(ctx: _Ctx) -> _Result:
 
 
 def _mask_state(path: Path, size: tuple[int, int]) -> str:
+    """``empty``, ``tiny``, ``ok`` or ``unusable`` (unreadable, over the pixel cap or not the frame's size).
+
+    The size comes from the file header and is compared before any pixel is decoded.
+    """
     try:
-        with Image.open(path) as image:
-            if size[0] and size[1] and image.size != size:
-                return "unusable"
-            pixels = int(np.count_nonzero(np.asarray(image.convert("L"))))
-    except (OSError, ValueError, Image.DecompressionBombError, Image.DecompressionBombWarning):
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", Image.DecompressionBombWarning)
+            with Image.open(path) as image:
+                width, height = image.size
+                if width * height > MAX_MASK_PIXELS or (size[0] and size[1] and (width, height) != size):
+                    return "unusable"
+                pixels = int(np.count_nonzero(np.asarray(image.convert("L"))))
+    except (OSError, ValueError, Image.DecompressionBombError):
         return "unusable"
     if pixels == 0:
         return "empty"
     return "tiny" if pixels < TINY_MASK_PX else "ok"
 
 
+def _frame_size_from(path: Path) -> tuple[int, int]:
+    """The header size of one mask, or (0, 0) when it cannot be read or is over the pixel cap."""
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", Image.DecompressionBombWarning)
+            with Image.open(path) as first:
+                width, height = first.size
+    except (OSError, ValueError, Image.DecompressionBombError):
+        return 0, 0
+    return (width, height) if width * height <= MAX_MASK_PIXELS else (0, 0)
+
+
 def _check_masks(ctx: _Ctx) -> _Result:
     wanted = set(ctx.kept)
     items = [(frame, obj, path) for frame, objs in sorted(ctx.mask_files.items()) if frame in wanted for obj, path in sorted(objs.items())]
     size = (ctx.width, ctx.height)
-    if not size[0] and items:
-        try:
-            with Image.open(items[0][2]) as first:
-                size = first.size
-        except (OSError, ValueError):
-            pass
-    old_limit = Image.MAX_IMAGE_PIXELS
-    Image.MAX_IMAGE_PIXELS = _MASK_MAX_PIXELS
-    try:
-        with ThreadPoolExecutor(max_workers=_MASK_READ_THREADS) as pool:
-            states = list(pool.map(lambda item: _mask_state(item[2], size), items))
-    finally:
-        Image.MAX_IMAGE_PIXELS = old_limit
+    if not (size[0] and size[1]) and items:
+        size = _frame_size_from(items[0][2])
+    pixels = size[0] * size[1] if size[0] and size[1] else MAX_MASK_PIXELS
+    threads = max(1, min(_MASK_READ_THREADS, _MASK_PIXEL_BUDGET // max(1, pixels)))
+    with ThreadPoolExecutor(max_workers=threads) as pool:
+        states = list(pool.map(lambda item: _mask_state(item[2], size), items))
     counts = {"empty": 0, "tiny": 0, "unusable": 0}
     for (frame, obj, _), state in zip(items, states):
         if state == "empty":
@@ -758,8 +851,8 @@ def _headline(ctx: _Ctx, results: dict[str, _Result]) -> dict[str, str] | None:
     flagged = [r for r in (results.get("split-neighbours"), results.get("split-tracks"), results.get("near-duplicates-across")) if r and r.status == "warning"]
     if not flagged:
         return None
-    parts = []
     near, tracks, copies = results.get("split-neighbours"), results.get("split-tracks"), results.get("near-duplicates-across")
+    parts = []
     if near and near.status in ("warning", "passed"):
         parts.append(f"{_num(near.count)} of {_num(near.total)} have a training frame within {NEIGHBOUR_GAP} frames")
     if tracks and tracks.total and tracks.status in ("warning", "passed"):
@@ -767,13 +860,21 @@ def _headline(ctx: _Ctx, results: dict[str, _Result]) -> dict[str, str] | None:
         parts.append(f"{every} {_count(tracks.total, 'tracked object')} appear{'s' if tracks.total == 1 and tracks.count == 1 else ''} in both splits")
     if copies and copies.status in ("warning", "passed"):
         parts.append(f"{_num(copies.count)} look nearly identical to a training frame")
-    text = (
-        "Validation frames sit between training frames from the same video: " + ", ".join(parts[:-1]) + (", and " if len(parts) > 1 else "") + parts[-1] + ". "
-        if parts else "Validation frames sit between training frames from the same video. "
-    ) + "Scores measured on this validation set will look better than the model does on new footage."
+    intro = "Validation frames sit between training frames from the same video"
+    closing = "Scores measured on this validation set will look better than the model does on new footage."
+
+    def sentence(chosen: list[str]) -> str:
+        if not chosen:
+            return f"{intro}. {closing}"
+        joined = ", ".join(chosen[:-1]) + (", and " if len(chosen) > 1 else "") + chosen[-1]
+        return f"{intro}: {joined}. {closing}"
+
+    # The measured clauses give way to the fixed sentence, never the other way round.
+    while parts and len(sentence(parts)) > MAX_STRING:
+        parts.pop()
     return {
         "title": "Validation frames are near copies of training frames",
-        "text": text[:MAX_STRING],
+        "text": sentence(parts),
         "nextStep": "Treat validation scores from this version as optimistic. To measure honestly, validate on a different video.",
     }
 

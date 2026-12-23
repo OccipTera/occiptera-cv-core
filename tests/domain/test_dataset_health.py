@@ -261,9 +261,67 @@ def test_pair_search_across_two_arrays_equals_brute_force():
     assert sorted(dh.near_duplicate_pairs(left, dh.HASH_DISTANCE, right, chunk=100)) == expected
 
 
-def test_duplicate_groups_join_chains():
-    assert dh.duplicate_groups(7, [(0, 1), (1, 2), (4, 5)]) == [[0, 1, 2], [4, 5]]
-    assert dh.duplicate_groups(3, []) == []
+def _brute_groups(hashes: np.ndarray) -> list[list[int]]:
+    parent = list(range(len(hashes)))
+
+    def find(x: int) -> int:
+        while parent[x] != x:
+            x = parent[x]
+        return x
+
+    for i, j in dh.near_duplicate_pairs(hashes):
+        parent[find(j)] = find(i)
+    members: dict[int, list[int]] = {}
+    for i in range(len(hashes)):
+        members.setdefault(find(i), []).append(i)
+    return sorted((sorted(g) for g in members.values() if len(g) > 1), key=lambda g: (-len(g), g[0]))
+
+
+def test_groups_equal_the_union_of_the_brute_force_pairs():
+    for seed in (3, 6):
+        hashes = _random_hashes(600, seed)
+        groups, complete = dh.near_duplicate_groups(hashes, chunk=64)
+        assert complete and groups == _brute_groups(hashes) and groups
+    assert dh.near_duplicate_groups(np.array([0, 2 ** 64 - 1], dtype=np.uint64)) == ([], True)
+
+
+def test_nearest_matches_equal_brute_force_and_skip_the_same_frame():
+    left = _random_hashes(300, 4)
+    right = np.concatenate([left[:100] ^ np.uint64(0b10101), _random_hashes(150, 5)])
+    found = dh.nearest_matches(left, right, chunk=100)
+    expected = {}
+    for i in range(300):
+        best = min(((dh.hamming(int(left[i]), int(right[j])), j) for j in range(250)))
+        if best[0] <= dh.HASH_DISTANCE:
+            expected[i] = (best[1], best[0])
+    assert found == expected and found
+    ids = np.arange(300)
+    same = dh.nearest_matches(left, left, query_ids=ids, reference_ids=ids)
+    assert all(i != j for i, (j, _) in same.items())
+
+
+def test_five_thousand_identical_hashes_cost_no_pair_list():
+    import time
+    import tracemalloc
+
+    hashes = np.full(5000, 0x0123456789ABCDEF, dtype=np.uint64)
+    tracemalloc.start()
+    started = time.time()
+    groups, complete = dh.near_duplicate_groups(hashes)
+    matches = dh.nearest_matches(hashes, hashes[:2500])
+    elapsed, (_, peak) = time.time() - started, tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+    assert complete and groups == [list(range(5000))]
+    assert len(matches) == 5000
+    assert elapsed < 10 and peak < 100 * 1024 * 1024
+
+
+def test_the_group_search_stops_at_its_edge_budget_and_says_so():
+    hashes = np.array([1 << b for b in range(60)] + [0], dtype=np.uint64)  # all within 2 bits of each other
+    groups, complete = dh.near_duplicate_groups(hashes, max_edges=10)
+    assert complete is False
+    full, done = dh.near_duplicate_groups(hashes)
+    assert done and full == [list(range(61))]
 
 
 def _hashes_for(frames: list[int], like: dict[int, int]) -> dict[int, tuple[int, int]]:
@@ -436,3 +494,74 @@ def test_the_module_does_not_import_opencv():
     tree = ast.parse(inspect.getsource(dh))
     names = {n.names[0].name for n in ast.walk(tree) if isinstance(n, ast.Import)} | {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
     assert not any(str(n).startswith("cv2") for n in names)
+
+
+# --- review fixes -------------------------------------------------------------------------------------------------------
+
+def test_a_mask_over_the_pixel_cap_is_unusable_before_decoding_and_the_global_cap_is_untouched(tmp_path, monkeypatch):
+    root = make_version(tmp_path / "v", [0, 1], [10])
+    before = Image.MAX_IMAGE_PIXELS
+    monkeypatch.setattr(dh, "MAX_MASK_PIXELS", W * H - 1)
+    decoded = []
+    monkeypatch.setattr(dh.np, "count_nonzero", lambda *a, **k: decoded.append(1) or 1)
+    analysis = dh.analyse_version(root)
+    assert not decoded
+    assert Image.MAX_IMAGE_PIXELS == before
+    assert by_id(analysis)["masks"]["status"] == "warning"
+    assert {f["reasons"][0] for f in analysis["flagged"]} >= {"Unusable mask"}
+
+
+def test_the_frame_size_fallback_is_also_under_the_cap(tmp_path, monkeypatch):
+    root = make_version(tmp_path / "v", [0, 1], [10])
+    (root / "manifest.json").write_text("{}")
+    assert dh._frame_size_from(root / "masks" / "000000_obj1.png") == (W, H)
+    monkeypatch.setattr(dh, "MAX_MASK_PIXELS", 10)
+    assert dh._frame_size_from(root / "masks" / "000000_obj1.png") == (0, 0)
+    assert dh.analyse_version(root)["checks"]
+
+
+def test_the_headline_keeps_its_closing_sentence_with_five_digit_counts():
+    results = {
+        "split-neighbours": dh._Result("warning", "", "", 99_999, 99_999),
+        "split-tracks": dh._Result("warning", "", "", 99_999, 99_999),
+        "near-duplicates-across": dh._Result("warning", "", "", 99_999, 99_999),
+    }
+    text = dh._headline(dh._Ctx(), results)["text"]
+    assert len(text) <= dh.MAX_STRING
+    assert text.endswith("Scores measured on this validation set will look better than the model does on new footage.")
+    assert text.startswith("Validation frames sit between training frames from the same video")
+
+
+@pytest.mark.parametrize("bad", ["a b", "a\tb", "a\nb", "a\x00b", "a\x7fb", " a", "a "])
+def test_ids_with_whitespace_or_control_characters_are_refused(bad):
+    from cvf_core.blob import keys
+
+    with pytest.raises(ValueError):
+        keys.version_health_key(bad, VERSION)
+    with pytest.raises(ValueError):
+        keys.kept_video_key(JOB, bad)
+
+
+def test_parse_refuses_a_deeply_nested_or_oversized_document(analysis):
+    deep = b'{"schema":"dataset-health","x":' + b"[" * 200_000 + b"]" * 200_000 + b"}"
+    assert len(deep) < dh.HEALTH_DOCUMENT_MAX_BYTES
+    with pytest.raises(ValueError):
+        dh.parse_health_document(deep, JOB, VERSION)
+    with pytest.raises(ValueError):
+        dh.parse_health_document(b"[" * (dh.HEALTH_DOCUMENT_MAX_BYTES + 1), JOB, VERSION)
+
+
+def test_a_file_over_the_read_cap_is_unreadable_not_read(tmp_path, monkeypatch):
+    root = make_version(tmp_path / "v", [0, 1], [10])
+    monkeypatch.setattr(dh, "MAX_FILE_BYTES", 30)
+    analysis = dh.analyse_version(root)
+    assert analysis["inputs"]["split"] is False  # split.json is over the cap
+    assert analysis["inputs"]["labels"] is True  # label files are 4 to 20 bytes, under the cap here
+
+
+def test_an_objects_end_frame_limits_where_the_object_is(tmp_path):
+    root = make_version(tmp_path / "v", list(range(0, 10)), list(range(20, 30)), masks=False)
+    (root / "objects.json").write_text(json.dumps([{"object_id": 1, "class_id": 0, "start_frame": 0, "end_frame": 12}]))
+    assert by_id(dh.analyse_version(root))["split-tracks"]["status"] == "passed"
+    (root / "objects.json").write_text(json.dumps([{"object_id": 1, "class_id": 0, "start_frame": 0, "end_frame": None}]))
+    assert by_id(dh.analyse_version(root))["split-tracks"]["status"] == "warning"

@@ -150,7 +150,7 @@ def test_a_kept_copy_resolves_and_downloads_from_the_version_container(tmp_path,
     blob_client.ensure_containers(("dataset-versions",))
     blob_client.upload_bytes(b"kept-bytes", "dataset-versions", KEPT_KEY)
     local = job_io._resolve_video_local(_kept_request(), JOB_ID, log_file)
-    assert Path(local) == tmp_path / "cache" / JOB_ID / "source" / VIDEO
+    assert Path(local) == tmp_path / "cache" / JOB_ID / ".kept-copy" / VIDEO
     assert Path(local).read_bytes() == b"kept-bytes"
 
 
