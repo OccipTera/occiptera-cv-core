@@ -28,6 +28,8 @@ class JobKind(str, Enum):
     QUALITY_RUN = "quality.run"
     DATASET_PREPARE = "dataset.prepare"
     DATASET_EXPORT = "dataset.export"
+    # Converts a trained run's weights to another format (ONNX first); rides the training queue.
+    MODEL_EXPORT = "model.export"
     # Machine-only canary: started by Run checks and the end-to-end tests, never queued.
     COMPUTE_SELFTEST = "compute.selftest"
 
@@ -42,6 +44,7 @@ QUEUE_FOR_KIND: dict[JobKind, str] = {
     JobKind.QUALITY_RUN: "jobs-media",
     JobKind.DATASET_PREPARE: "jobs-media",
     JobKind.DATASET_EXPORT: "jobs-media",
+    JobKind.MODEL_EXPORT: "jobs-training",
 }
 
 POISON_SUFFIX = "-poison"

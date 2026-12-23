@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "occiptera-cv-core"
-version = "0.13.1"
+version = "0.14.0"
 description = "Code the API and the workers share: queue messages, blob access, settings, domain rules, auth, logging and the worker runtime."
 readme = "README.md"
 requires-python = ">=3.12"

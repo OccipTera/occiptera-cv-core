@@ -48,6 +48,12 @@ families:
       weightsFile: best.pt
       format: ultralytics-pt
       formatLabel: PyTorch weights (Ultralytics)
+    exports:
+      - format: onnx
+        label: ONNX
+        extension: .onnx
+        exporter: ultralytics
+        help: FP32, fixed input size, raw outputs (no NMS). Opens in ONNX Runtime, OpenCV DNN and most inference servers.
     tier: free
     licence:
       code: AGPL-3.0-only
@@ -72,6 +78,12 @@ families:
       weightsFile: best.pt
       format: ultralytics-pt
       formatLabel: PyTorch weights (Ultralytics)
+    exports:
+      - format: onnx
+        label: ONNX
+        extension: .onnx
+        exporter: ultralytics
+        help: FP32, fixed input size, raw outputs (no NMS). Opens in ONNX Runtime, OpenCV DNN and most inference servers.
     tier: free
     licence:
       code: AGPL-3.0-only

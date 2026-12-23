@@ -29,11 +29,12 @@ def test_every_job_kind_has_a_descriptor_and_the_reverse():
         assert descriptor(kind.value).kind is kind
 
 
-def test_the_offloadable_kinds_are_tracking_reanchor_and_training():
+def test_the_offloadable_kinds_are_tracking_reanchor_training_and_export():
     assert {kind for kind, d in load_workloads().items() if d.offloadable} == {
         JobKind.TRACKING_RUN,
         JobKind.REANCHOR_RUN,
         JobKind.TRAINING_RUN,
+        JobKind.MODEL_EXPORT,
         JobKind.COMPUTE_SELFTEST,
     }
 
@@ -84,6 +85,7 @@ def test_the_canary_is_hidden_from_the_picker():
         JobKind.TRACKING_RUN,
         JobKind.REANCHOR_RUN,
         JobKind.TRAINING_RUN,
+        JobKind.MODEL_EXPORT,
     )
 
 
@@ -129,6 +131,7 @@ def test_an_offloadable_kind_missing_a_required_field_is_refused():
           quality.run: {runtime: media, targets: [cloud]}
           dataset.prepare: {runtime: media, targets: [cloud]}
           dataset.export: {runtime: media, targets: [cloud]}
+          model.export: {runtime: training, targets: [cloud]}
     """)
     with pytest.raises(ValueError, match="must declare \\['resources'\\]"):
         parse_workloads(text)
@@ -165,6 +168,7 @@ def test_a_cloud_only_kind_with_resources_is_refused():
           quality.run: {runtime: media, targets: [cloud]}
           dataset.prepare: {runtime: media, targets: [cloud]}
           dataset.export: {runtime: media, targets: [cloud]}
+          model.export: {runtime: training, targets: [cloud]}
     """)
     with pytest.raises(ValueError, match="must not declare \\['resources'\\]"):
         parse_workloads(text)
@@ -185,6 +189,7 @@ def test_an_unknown_key_is_rejected():
           quality.run: {runtime: media, targets: [cloud]}
           dataset.prepare: {runtime: media, targets: [cloud]}
           dataset.export: {runtime: media, targets: [cloud]}
+          model.export: {runtime: training, targets: [cloud]}
     """)
     with pytest.raises(ValueError, match="unknown keys"):
         parse_workloads(text)
@@ -206,6 +211,7 @@ def test_a_kind_without_a_descriptor_is_refused():
           media.probe: {runtime: media, targets: [cloud]}
           quality.run: {runtime: media, targets: [cloud]}
           dataset.export: {runtime: media, targets: [cloud]}
+          model.export: {runtime: training, targets: [cloud]}
     """)
     with pytest.raises(ValueError, match="dataset.prepare"):
         parse_workloads(text)
@@ -231,6 +237,7 @@ def test_a_machine_only_kind_with_a_queue_entry_is_refused(monkeypatch):
           quality.run: {runtime: media, targets: [cloud]}
           dataset.prepare: {runtime: media, targets: [cloud]}
           dataset.export: {runtime: media, targets: [cloud]}
+          model.export: {runtime: training, targets: [cloud]}
     """)
     with pytest.raises(ValueError, match="never runs in the cloud but has a queue entry"):
         parse_workloads(text)
@@ -265,6 +272,7 @@ def test_a_prefix_template_must_end_in_a_slash():
           quality.run: {runtime: media, targets: [cloud]}
           dataset.prepare: {runtime: media, targets: [cloud]}
           dataset.export: {runtime: media, targets: [cloud]}
+          model.export: {runtime: training, targets: [cloud]}
     """)
     with pytest.raises(ValueError, match="end in '/'"):
         parse_workloads(text)

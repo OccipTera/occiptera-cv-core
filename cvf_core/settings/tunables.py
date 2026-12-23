@@ -89,6 +89,8 @@ TUNABLES: tuple[Tunable, ...] = (
             "A QUEUED run unclaimed for this long gets its message sent again (lost enqueue recovery).", 60, 86400, "api"),
     Tunable("dispatch_max_active_runs_per_user", "DISPATCH_MAX_ACTIVE_RUNS_PER_USER", "int", 3,
             "Most tracking, re-anchor and training runs one user can have queued or running at once. 0 means no limit.", 0, 1000, "api"),
+    Tunable("model_export_daily_cloud_limit", "MODEL_EXPORT_DAILY_CLOUD_LIMIT", "int", 10,
+            "Most model exports one user can start per day on the cloud workers. 0 means no cloud exports.", 0, 1000, "api"),
     Tunable("publish_max_concurrent_per_user", "PUBLISH_MAX_CONCURRENT_PER_USER", "int", 1,
             "Most dataset-version builds one user can have running at once; further publishes wait in a queue. "
             "Other users are not delayed by this limit. 0 means no limit.", 0, 1000, "api"),

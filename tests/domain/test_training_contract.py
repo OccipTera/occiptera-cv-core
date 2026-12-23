@@ -429,3 +429,75 @@ def test_rfdetr_models_are_four_pinned_apache_sizes_and_no_other_size():
     for m in models:
         assert m.family == RFDETR and m.weights.url.startswith("https://") and len(m.weights.sha256) == 64
         assert not any(bad in m.id for bad in ("atto", "femto", "pico", "xl", "2xl"))
+
+
+# ---------------------------------------------------------------------------------------------
+# Exports
+# ---------------------------------------------------------------------------------------------
+
+EXPORT_HELP = "FP32, fixed input size, raw outputs (no NMS). Opens in ONNX Runtime, OpenCV DNN and most inference servers."
+
+
+def test_the_ultralytics_families_declare_onnx_and_rfdetr_none(contract):
+    from cvf_core.domain.training_contract import EXPORT_FORMATS, EXPORTERS, ExportFormat
+
+    assert EXPORT_FORMATS == ("onnx",) and EXPORTERS == ("ultralytics",)
+    onnx = ExportFormat("onnx", "ONNX", ".onnx", "ultralytics", EXPORT_HELP)
+    assert contract.family(DETECT).exports == (onnx,)
+    assert contract.family(SEGMENT).exports == (onnx,)
+    assert contract.family("rfdetr.detect").exports == ()
+    assert contract.version == 1
+
+
+def test_exports_are_served_in_camel_case(contract):
+    doc = {f["id"]: f for f in contract.as_json()["families"]}
+    assert doc[DETECT]["exports"] == [
+        {"format": "onnx", "label": "ONNX", "extension": ".onnx", "exporter": "ultralytics", "help": EXPORT_HELP}
+    ]
+    assert doc["rfdetr.detect"]["exports"] == []
+
+
+def TRAINING_YAML_TEXT() -> str:
+    from cvf_core.domain.training_contract import TRAINING_CONTRACT_PATH
+
+    return TRAINING_CONTRACT_PATH.read_text(encoding="utf-8")
+
+
+def _export_block(**over) -> str:
+    row = {"format": "onnx", "label": "ONNX", "extension": ".onnx", "exporter": "ultralytics", "help": "Plain help."}
+    row.update(over)
+    return "    exports:\n      - " + json.dumps(row) + "\n"
+
+
+@pytest.mark.parametrize("over,needle", [
+    ({"format": "tflite"}, "format"),
+    ({"exporter": "other"}, "exporter"),
+    ({"extension": "onnx"}, "extension"),
+    ({"extension": "/x"}, "extension"),
+    ({"label": ""}, "label"),
+    ({"help": 5}, "help"),
+])
+def test_a_bad_export_entry_names_the_family(over, needle):
+    from cvf_core.domain.training_contract import parse_training_contract
+
+    text = TRAINING_YAML_TEXT()
+    first = "    exports:\n      - format: onnx\n"
+    start = text.index(first)
+    end = text.index("    tier: free", start)
+    text = text[:start] + _export_block(**over) + text[end:]
+    with pytest.raises(ValueError, match=r"ultralytics\.detect.*exports\[0\]") as info:
+        parse_training_contract(text)
+    assert needle in str(info.value)
+
+
+def test_an_export_entry_with_an_extra_key_or_a_repeat_is_refused():
+    from cvf_core.domain.training_contract import parse_training_contract
+
+    text = TRAINING_YAML_TEXT()
+    start = text.index("    exports:\n      - format: onnx\n")
+    end = text.index("    tier: free", start)
+    one = {"format": "onnx", "label": "ONNX", "extension": ".onnx", "exporter": "ultralytics", "help": "h"}
+    for rows in ([{**one, "x": 1}], [one, one], "nope"):
+        block = "    exports: " + json.dumps(rows) + "\n"
+        with pytest.raises(ValueError, match=r"ultralytics\.detect"):
+            parse_training_contract(text[:start] + block + text[end:])

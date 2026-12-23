@@ -381,10 +381,13 @@ def scope_for(kind: JobKind | str, request: dict[str, Any], job_id: str, run_id:
             if (rule.blob is not None and blob is None) or (rule.prefix is not None and prefix is None):
                 continue
             try:
-                if blob is not None:
-                    blob = _normalize(blob)
-                if prefix is not None:
-                    prefix = _normalize(prefix)
+                # A substituted name must already be in normal form: a leading '/' or a backslash would be
+                # repaired by _normalize into a different blob than the one the request named, so the rule
+                # does not apply at all.
+                if blob is not None and _normalize(blob) != blob:
+                    raise ValueError("name is not in normal form")
+                if prefix is not None and _normalize(prefix) != prefix:
+                    raise ValueError("name is not in normal form")
             except ValueError:
                 # A substituted value that cannot be normalized (traversal, absolute path,
                 # backslash) makes the rule not apply: fail closed, never widen the scope.
