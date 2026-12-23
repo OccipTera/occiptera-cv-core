@@ -69,6 +69,24 @@ class Artifact:
     format_label: str = "PyTorch weights (Ultralytics)"
 
 
+# What a family can be exported to, and the code path that does it. Closed: a new format or exporter needs code
+# in the training worker's export runner, so it is a change here too.
+EXPORT_FORMATS = ("onnx",)
+EXPORTERS = ("ultralytics",)
+_EXTENSION = re.compile(r"\.[a-z0-9]{1,10}")
+
+
+@dataclass(frozen=True)
+class ExportFormat:
+    """One format a family can be exported to: its id, plain label, file extension, exporter id and help line."""
+
+    format: str
+    label: str
+    extension: str
+    exporter: str
+    help: str
+
+
 @dataclass(frozen=True)
 class Family:
     id: str
@@ -84,6 +102,7 @@ class Family:
     tiles: tuple[Tile, ...] | None = None  # replaces the contract's 'tiles' for this family
     max_run_minutes: int | None = None  # caps a run of this family; None: no cap of its own
     artifact: Artifact = Artifact()
+    exports: tuple[ExportFormat, ...] = ()  # empty: the family cannot be exported yet
 
 
 @dataclass(frozen=True)
@@ -264,6 +283,10 @@ def _family_json(f: Family) -> dict[str, Any]:
     out["artifact"] = {
         "weightsFile": f.artifact.weights_file, "format": f.artifact.format, "formatLabel": f.artifact.format_label,
     }
+    out["exports"] = [
+        {"format": e.format, "label": e.label, "extension": e.extension, "exporter": e.exporter, "help": e.help}
+        for e in f.exports
+    ]
     return out
 
 
@@ -620,6 +643,7 @@ def _family(entry: dict[str, Any], index: int, tasks: set[str]) -> Family:
         id=entry["id"], label=_text(entry, "label", where), help=_text(entry, "help", where), task=task,
         layout=layout, runner=runner, weights=weights, licence=licence, tier=tier,
         max_run_minutes=_max_run_minutes(entry, where), artifact=_artifact(entry.get("artifact"), where),
+        exports=_exports(entry.get("exports"), where),
     )
 
 
@@ -657,6 +681,34 @@ def _artifact(raw: Any, where: str) -> Artifact:
     if not isinstance(label, str) or not label.strip() or len(label) > 80 or not label.isprintable():
         raise ValueError(f"{where}: artifact 'formatLabel' must be plain text of up to 80 characters")
     return Artifact(name, fmt, label)
+
+
+def _exports(raw: Any, where: str) -> tuple[ExportFormat, ...]:
+    """The optional 'exports' list of a family; missing or null reads as no export."""
+    if raw is None:
+        return ()
+    if not isinstance(raw, list):
+        raise ValueError(f"{where}: 'exports' must be a list")
+    out: list[ExportFormat] = []
+    for n, row in enumerate(raw):
+        here = f"{where}: exports[{n}]"
+        if not isinstance(row, dict) or set(row) != {"format", "label", "extension", "exporter", "help"}:
+            raise ValueError(f"{here} must be a mapping of format, label, extension, exporter and help")
+        fmt, exporter, extension = row["format"], row["exporter"], row["extension"]
+        if fmt not in EXPORT_FORMATS:
+            raise ValueError(f"{here}: format {fmt!r} is not one of {', '.join(EXPORT_FORMATS)}")
+        if exporter not in EXPORTERS:
+            raise ValueError(f"{here}: exporter {exporter!r} is not one of {', '.join(EXPORTERS)}")
+        if not isinstance(extension, str) or not _EXTENSION.fullmatch(extension):
+            raise ValueError(f"{here}: 'extension' must be a dot and lowercase letters or digits, such as .onnx")
+        if fmt in {e.format for e in out}:
+            raise ValueError(f"{here}: format {fmt!r} is listed twice")
+        for key in ("label", "help"):
+            value = row[key]
+            if not isinstance(value, str) or not value.strip() or len(value) > 300 or not value.isprintable():
+                raise ValueError(f"{here}: '{key}' must be plain text of up to 300 characters")
+        out.append(ExportFormat(fmt, row["label"], extension, exporter, row["help"]))
+    return tuple(out)
 
 
 def _max_run_minutes(entry: dict[str, Any], where: str) -> int | None:
