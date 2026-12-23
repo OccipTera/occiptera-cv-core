@@ -24,6 +24,7 @@ def cache_env(tmp_path, monkeypatch):
     monkeypatch.setattr(job_io, "VIDEO_CACHE_DIR", tmp_path / "cache")
     monkeypatch.setattr(job_io, "_blob_client", lambda: blob_client)
     monkeypatch.delenv("WORKER_VIDEO_CACHE_PERSIST", raising=False)
+    monkeypatch.setenv("AZURE_BLOB_CONNECTION_STRING", "UseDevelopmentStorage=true")
     log_file = tmp_path / "job.log"
     return blob_client, log_file
 
@@ -133,3 +134,58 @@ def test_without_persist_the_cache_is_removed_and_redownloaded(tmp_path, monkeyp
     second = job_io._resolve_video_local(_request(), JOB_ID, log_file)
     assert second == first
     assert blob_client.download_count == 1
+
+
+# --- the video kept with a published version: {job}/source/{file} in the version container ---------------------------------
+
+KEPT_KEY = f"{JOB_ID}/source/{VIDEO}"
+
+
+def _kept_request(**changes) -> dict:
+    return {"video_key": KEPT_KEY, "video_container": "dataset-versions", **changes}
+
+
+def test_a_kept_copy_resolves_and_downloads_from_the_version_container(tmp_path, cache_env):
+    blob_client, log_file = cache_env
+    blob_client.ensure_containers(("dataset-versions",))
+    blob_client.upload_bytes(b"kept-bytes", "dataset-versions", KEPT_KEY)
+    local = job_io._resolve_video_local(_kept_request(), JOB_ID, log_file)
+    assert Path(local) == tmp_path / "cache" / JOB_ID / "source" / VIDEO
+    assert Path(local).read_bytes() == b"kept-bytes"
+
+
+def test_a_kept_copy_does_not_collide_with_the_jobs_own_video(tmp_path, cache_env):
+    blob_client, log_file = cache_env
+    _upload_video(blob_client, b"job-video")
+    blob_client.ensure_containers(("dataset-versions",))
+    blob_client.upload_bytes(b"kept-bytes", "dataset-versions", KEPT_KEY)
+    own = job_io._resolve_video_local(_request(), JOB_ID, log_file)
+    kept = job_io._resolve_video_local(_kept_request(), JOB_ID, log_file)
+    assert own != kept
+    assert Path(own).read_bytes() == b"job-video" and Path(kept).read_bytes() == b"kept-bytes"
+
+
+def test_a_kept_copy_key_is_refused_outside_the_version_container(cache_env):
+    _, log_file = cache_env
+    for container in ("videos", "tracking-datasets", "job-requests"):
+        with pytest.raises(ValueError):
+            job_io._resolve_video_local(_kept_request(video_container=container), JOB_ID, log_file)
+    with pytest.raises(ValueError):  # no container in the request means the video container
+        job_io._resolve_video_local({"video_key": KEPT_KEY}, JOB_ID, log_file)
+
+
+@pytest.mark.parametrize("key", [
+    f"{JOB_ID}/a/b/clip.mp4",          # three parts in the video container, as before
+    f"{JOB_ID}/other/clip.mp4",        # three parts that are not the kept-copy layout
+    f"{JOB_ID}/source/x/clip.mp4",     # four parts
+    f"{JOB_ID}/source/../clip.mp4",
+    f"/{JOB_ID}/source/clip.mp4",
+    f"2002/source/{VIDEO}",            # another job's copy
+    "clip.mp4",
+    "",
+])
+def test_every_other_key_is_still_refused(cache_env, key):
+    _, log_file = cache_env
+    for container in ("videos", "dataset-versions"):
+        with pytest.raises(ValueError):
+            job_io._resolve_video_local({"video_key": key, "video_container": container}, JOB_ID, log_file)

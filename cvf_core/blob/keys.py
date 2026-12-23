@@ -36,6 +36,7 @@ one-time boot migration can relocate those blobs.
 
 from __future__ import annotations
 
+import re
 from pathlib import PurePosixPath
 from urllib.parse import urlparse
 
@@ -96,15 +97,55 @@ def dataset_key(job_id: str, rel_path: str) -> str:
     return f"{job_id}/{rel}"
 
 
+_VERSION_ID = re.compile(r"^dsv_[0-9a-f]{12}$")
+
+
+def _plain_id(value: str, what: str) -> str:
+    """An id that is exactly one path segment: not empty, no ``/``, no ``\\``, not ``.`` or ``..``."""
+    if not isinstance(value, str) or not value or "/" in value or "\\" in value or value in (".", "..") or ".." in value:
+        raise ValueError(f"Invalid {what}")
+    return value
+
+
+def _version_ids(job_id: str, version_id: str) -> None:
+    _plain_id(job_id, "job id")
+    _plain_id(version_id, "version id")
+    if not _VERSION_ID.match(version_id):
+        raise ValueError("Invalid version id")
+
+
 def version_prefix(job_id: str, version_id: str) -> str:
-    """Container-relative prefix of one frozen dataset version (``{job_id}/{version_id}/``)."""
+    """Container-relative prefix of one frozen dataset version (``{job_id}/{version_id}/``).
+
+    Both ids are checked (``ValueError``): the version id is ``dsv_`` and 12 hex characters.
+    """
+    _version_ids(job_id, version_id)
     return f"{job_id}/{version_id}/"
 
 
 def version_key(job_id: str, version_id: str, rel_path: str) -> str:
     """Container-relative key for one file of a dataset version."""
+    _version_ids(job_id, version_id)
     rel = rel_path.replace("\\", "/").lstrip("/")
     return f"{job_id}/{version_id}/{rel}"
+
+
+def version_analysis_prefix(job_id: str, version_id: str) -> str:
+    """Prefix of the analyses of one version, outside the frozen version folder (``{job_id}/analysis/{version_id}/``)."""
+    _version_ids(job_id, version_id)
+    return f"{job_id}/analysis/{version_id}/"
+
+
+def version_health_key(job_id: str, version_id: str) -> str:
+    """Key of a version's dataset-health document (``{job_id}/analysis/{version_id}/health.json``)."""
+    return f"{version_analysis_prefix(job_id, version_id)}health.json"
+
+
+def kept_video_key(job_id: str, video_file: str) -> str:
+    """Key of the video copy kept with a published version (``{job_id}/source/{video_file}``), in the version container."""
+    _plain_id(job_id, "job id")
+    _plain_id(video_file, "video file")
+    return f"{job_id}/source/{video_file}"
 
 
 def training_prefix(run_id: str) -> str:

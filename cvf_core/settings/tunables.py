@@ -92,6 +92,14 @@ TUNABLES: tuple[Tunable, ...] = (
     Tunable("publish_max_concurrent_per_user", "PUBLISH_MAX_CONCURRENT_PER_USER", "int", 1,
             "Most dataset-version builds one user can have running at once; further publishes wait in a queue. "
             "Other users are not delayed by this limit. 0 means no limit.", 0, 1000, "api"),
+    Tunable("health_auto_start", "HEALTH_AUTO_START", "bool", True,
+            "Start the dataset-health check by itself when a version becomes ready. Off: the check runs only when a user asks for it.", None, None, "api"),
+    Tunable("health_max_active_per_user", "HEALTH_MAX_ACTIVE_PER_USER", "int", 2,
+            "Most dataset-health checks one user can have queued or running at once. 0 means no limit.", 0, 1000, "api"),
+    Tunable("health_max_failed_per_version", "HEALTH_MAX_FAILED_PER_VERSION", "int", 3,
+            "Failed dataset-health attempts after which a version is not checked again until the cause is fixed.", 1, 100, "api"),
+    Tunable("health_max_seconds", "HEALTH_MAX_SECONDS", "int", 1200,
+            "Wall-clock limit of one dataset-health check (decoding the video is most of it).", 60, 7200, "worker"),
     Tunable("publish_copy_workers", "PUBLISH_COPY_WORKERS", "int", 16,
             "Storage requests a dataset-version build runs side by side (one per frame: read, write and copy its masks). "
             "The build waits on storage, not the CPU, so more is faster until the storage account throttles.", 1, 64, "api"),
