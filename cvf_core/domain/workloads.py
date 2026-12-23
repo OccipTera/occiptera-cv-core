@@ -278,11 +278,18 @@ class _ResolvedRule:
 
 
 def _normalize(name: str) -> str:
-    """A blob name or prefix: no ``..``, no leading ``/``, no backslash."""
-    value = name.replace("\\", "/").lstrip("/")
-    if not value or ".." in value.split("/"):
+    """A blob name or prefix in its one normal form, or ValueError.
+
+    Refused: an empty name, a backslash, a control character, and an empty, ``.`` or ``..`` segment (so no leading
+    ``/`` and no ``//``). One trailing ``/`` is allowed, because a prefix ends in it. The name is never repaired:
+    the broker signs the name it is asked about, so a repaired spelling would be a blob the rules never named.
+    """
+    if not isinstance(name, str) or not name or "\\" in name or any(ord(c) < 32 or ord(c) == 127 for c in name):
         raise ValueError(f"hostile blob name: {name!r}")
-    return value
+    body = name[:-1] if name.endswith("/") else name
+    if not body or any(part in ("", ".", "..") for part in body.split("/")):
+        raise ValueError(f"hostile blob name: {name!r}")
+    return name
 
 
 def _lookup(document: dict[str, Any], dotted: str) -> Any:

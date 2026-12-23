@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from cvf_core.domain.training_contract import EXPORT_FORMATS, load_training_contract
+from cvf_core.domain.training_contract import _EXTENSION, EXPORT_FORMATS, load_training_contract
 
 SCHEMA = "cvf.model-package"
 SCHEMA_VERSION = 1
@@ -156,10 +156,13 @@ def download_filename(base_model: str, run_id: str, weights_file: str) -> str:
 def export_name(export_id: str, extension: str) -> str:
     """The package path of an export: ``exports/<export_id><extension>``.
 
-    Raises ValueError unless ``export_id`` is a whole ``mx_`` id and the result passes ``package_path_ok``.
+    Raises ValueError unless ``export_id`` is a whole ``mx_`` id, ``extension`` is a dot and lowercase letters or
+    digits (the contract's rule) and the result passes ``package_path_ok``.
     """
-    if not isinstance(export_id, str) or EXPORT_ID.fullmatch(export_id) is None or not isinstance(extension, str):
+    if not isinstance(export_id, str) or EXPORT_ID.fullmatch(export_id) is None:
         raise ValueError("not an export id")
+    if not isinstance(extension, str) or _EXTENSION.fullmatch(extension) is None:
+        raise ValueError("not an export file extension")
     path = f"exports/{export_id}{extension}"
     if not package_path_ok(path):
         raise ValueError("not a package path")
@@ -357,6 +360,11 @@ def _check_files(files: Any, weights_file: str, budget: list[int]) -> set[str]:
     return seen
 
 
+def _export_extensions() -> dict[str, str]:
+    """The file extension the contract gives each export format."""
+    return {e.format: e.extension for f in load_training_contract().families for e in f.exports}
+
+
 def _check_exports(exports: Any, file_paths: set[str], budget: list[int]) -> None:
     if not isinstance(exports, list) or len(exports) > MAX_EXPORTS:
         raise _RefusedError
@@ -367,7 +375,13 @@ def _check_exports(exports: Any, file_paths: set[str], budget: list[int]) -> Non
         fmt, path, blob = entry["format"], entry["path"], entry["blob"]
         if not isinstance(fmt, str) or fmt not in EXPORT_FORMATS:
             raise _RefusedError
-        if not package_path_ok(path) or not path.startswith("exports/"):
+        extension = _export_extensions().get(fmt)
+        if extension is None or not isinstance(path, str) or not path.startswith("exports/"):
+            raise _RefusedError
+        stem = path[len("exports/"):]
+        if not stem.endswith(extension) or EXPORT_ID.fullmatch(stem[: -len(extension)]) is None:
+            raise _RefusedError
+        if not package_path_ok(path):
             raise _RefusedError
         # One name once, whatever its case, and never one a file already has.
         if path.lower() in seen or path.lower() in file_paths:
@@ -389,7 +403,7 @@ def parse_manifest(raw: Any) -> dict[str, Any] | None:
     another schema or version, a wrong type anywhere (a boolean is not a number), a path or blob outside the
     package rules, a bad checksum, more than 32 files, a repeated path, not exactly one weights entry, an export
     that is not exactly ``format``, ``path``, ``blob``, ``size`` and ``sha256`` with a known format, an
-    ``exports/`` path, its own blob, a good size and checksum, more than 16 exports, an export path repeated or
+    ``exports/mx_<16 hex><extension>`` path with the extension the contract gives that format, its own blob, a good size and checksum, more than 16 exports, an export path repeated or
     also listed in ``files``, too many or too long class names, too many or malformed metrics, or more than 48 KiB of
     text in all.
     """

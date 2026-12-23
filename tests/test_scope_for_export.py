@@ -123,3 +123,37 @@ def test_the_training_scope_cannot_reach_the_export_records():
     assert not s.allows("training", f"model-exports/{RUN}/{EXPORT}.json", "write")
     assert not s.allows("training", f"model-exports/{RUN}/{EXPORT}.json", "read")
     assert not s.allows("training", f"model-exports/{RUN}/", "write")
+
+
+@pytest.mark.parametrize("value", [
+    f"{RUN}/./models/best.pt", f"{RUN}//models/best.pt", f"{RUN}/models/best.pt\x00", f"{RUN}/models/best.pt\n",
+    f"./{RUN}/models/best.pt", "",
+])
+def test_dot_empty_and_control_names_yield_no_rule_and_are_never_allowed(value):
+    s = scope({**REQUEST, "weights_key": value})
+    assert not s.allows("training", value, "read")
+    assert not scope().allows("training", value, "read")
+    assert not scope().allows("training", value.replace("best.pt", "x.jpg") if value else "x", "write")
+
+
+def test_the_prefix_still_accepts_its_trailing_slash_only():
+    s = scope()
+    assert s.allows("training", f"{RUN}/results/predictions/", "read")
+    assert not s.allows("training", f"{RUN}/results/predictions//", "read")
+    assert not s.allows("training", f"{RUN}/results//predictions/1.jpg", "read")
+    assert not s.allows("training", f"{RUN}/results/./predictions/1.jpg", "read")
+
+
+@pytest.mark.parametrize("kind,request_,job,run,ok,mode,container", [
+    (JobKind.TRACKING_RUN, {"video_key": "1001/abc.mp4"}, "1001", "a1", "1001/abc.mp4", "read", "videos"),
+    (JobKind.TRAINING_RUN, {"source_video": {"key": "1001/abc.mp4"}, "dataset_job_id": "1001"}, "3003", "a3",
+     "1001/abc.mp4", "read", "videos"),
+])
+def test_an_existing_kind_keeps_its_rule_for_a_normal_value_and_loses_it_for_a_hostile_one(
+        kind, request_, job, run, ok, mode, container):
+    assert scope_for(kind, request_, job, run).allows(container, ok, mode)
+    key = "video_key" if kind is JobKind.TRACKING_RUN else "source_video"
+    for hostile in ("/1001/abc.mp4", "1001\\abc.mp4", "1001//abc.mp4", "1001/./abc.mp4", "1001/../abc.mp4"):
+        changed = {**request_, key: hostile if key == "video_key" else {"key": hostile}}
+        assert not scope_for(kind, changed, job, run).allows(container, hostile, mode)
+        assert not scope_for(kind, changed, job, run).allows(container, ok, mode)

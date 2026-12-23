@@ -79,6 +79,11 @@ REFUSED = {
     "a format that is not text": row(format=1),
     "a path with traversal": row(path="exports/../x", blob="models/package/exports/../x"),
     "a path outside exports": row(path="weights/x.onnx", blob="models/package/weights/x.onnx"),
+    "a name that is not an export id": row(path="exports/model.onnx", blob="models/package/exports/model.onnx"),
+    "an id with upper case hex": row(path="exports/mx_0123456789ABCDEF.onnx", blob="models/package/exports/mx_0123456789ABCDEF.onnx"),
+    "an extension that does not match the format": row(path=f"exports/{EXPORT_ID_A}.pt", blob=f"models/package/exports/{EXPORT_ID_A}.pt"),
+    "no extension": row(path=f"exports/{EXPORT_ID_A}", blob=f"models/package/exports/{EXPORT_ID_A}"),
+    "a doubled extension": row(path=f"exports/{EXPORT_ID_A}.onnx.onnx", blob=f"models/package/exports/{EXPORT_ID_A}.onnx.onnx"),
     "a nested path": row(path="exports/a/b.onnx", blob="models/package/exports/a/b.onnx"),
     "a path that is not text": row(path=None),
     "a blob outside the package": row(blob=f"models/best.pt"),
@@ -112,6 +117,8 @@ def test_the_reader_refuses_a_path_listed_twice():
 
 
 def test_the_reader_refuses_an_export_path_also_listed_in_files():
+    # The files reader already refuses an ``exports`` folder (it has no file role), so this is the role check at
+    # work; the export reader's own "also in files" rule is a second line behind it and cannot be reached alone.
     doc = with_exports([row()])
     doc["files"].append({"path": f"exports/{EXPORT_ID_A}.onnx", "blob": f"models/package/exports/{EXPORT_ID_A}.onnx",
                          "role": "exports", "size": 1, "sha256": SHA})
@@ -147,7 +154,7 @@ def test_export_name_builds_the_package_path():
 
 @pytest.mark.parametrize("export_id,extension", [
     (EXPORT_ID_A + "\n", ".onnx"), ("mx_short", ".onnx"), ("../x", ".onnx"), (None, ".onnx"),
-    (EXPORT_ID_A, "/x"), (EXPORT_ID_A, "\\x"), (EXPORT_ID_A, ".o nnx"), (EXPORT_ID_A, None),
+    (EXPORT_ID_A, "/x"), (EXPORT_ID_A, ""), (EXPORT_ID_A, "onnx"), (EXPORT_ID_A, ".ONNX"), (EXPORT_ID_A, ".onnx/x"), (EXPORT_ID_A, "\\x"), (EXPORT_ID_A, ".o nnx"), (EXPORT_ID_A, None),
 ])
 def test_export_name_refuses_a_bad_id_or_extension(export_id, extension):
     with pytest.raises(ValueError):
