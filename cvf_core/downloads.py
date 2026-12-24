@@ -2,6 +2,9 @@
 
 A file is downloaded the first time it is asked for, checked against its pinned SHA-256, and kept on
 disk so the next run (and the next container) finds it without fetching it again.
+
+A download is bounded: every address it visits, including each redirect, must be https, the body may not
+exceed ``max_bytes`` and the whole fetch may not take longer than ``deadline_seconds``.
 """
 
 from __future__ import annotations
@@ -9,10 +12,15 @@ from __future__ import annotations
 import hashlib
 import os
 import tempfile
+import time
 import urllib.request
 from pathlib import Path
 
 CHUNK = 1024 * 1024
+MAX_DOWNLOAD_BYTES = 1024 ** 3
+DOWNLOAD_DEADLINE_SECONDS = 900.0
+# Read in small pieces so the deadline is checked often even when the server sends a few bytes at a time.
+_READ_SIZE = 64 * 1024
 
 
 class DownloadError(RuntimeError):
@@ -27,6 +35,32 @@ class DownloadTransportError(DownloadError):
     """The fetch itself failed (network, server error, disk); trying again later may work."""
 
 
+class _HttpsOnlyRedirect(urllib.request.HTTPRedirectHandler):
+    """Follows a redirect only when the address it points to is https (a hop to http, ftp or file is refused)."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not newurl.lower().startswith("https://"):
+            raise DownloadRefused("Refusing to follow a redirect to an address that is not https.")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _https_opener(*extra: urllib.request.BaseHandler) -> urllib.request.OpenerDirector:
+    return urllib.request.build_opener(_HttpsOnlyRedirect, *extra)
+
+
+def _open_https_only(url, timeout=None):
+    return _https_opener().open(url, timeout=timeout)
+
+
+def _declared_length(response) -> int | None:
+    headers = getattr(response, "headers", None)
+    value = headers.get("Content-Length") if headers is not None else None
+    try:
+        return int(value) if value is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
 def file_sha256(path: str | Path) -> str:
     digest = hashlib.sha256()
     with open(path, "rb") as handle:
@@ -35,12 +69,25 @@ def file_sha256(path: str | Path) -> str:
     return digest.hexdigest()
 
 
-def ensure_file(path: str, url: str, sha256: str, *, opener=urllib.request.urlopen, timeout: float = 60.0) -> str:
+def ensure_file(
+    path: str,
+    url: str,
+    sha256: str,
+    *,
+    opener=None,
+    timeout: float = 60.0,
+    max_bytes: int = MAX_DOWNLOAD_BYTES,
+    deadline_seconds: float = DOWNLOAD_DEADLINE_SECONDS,
+) -> str:
     """Return ``path`` once the file exists, downloading it from ``url`` first when it does not.
 
     The download goes to a temporary name beside the target and is moved into place only after its
     SHA-256 matches, so a partial or wrong file is never used and two workers fetching at once cannot
     leave a torn file.
+
+    ``opener(url, timeout=...)`` returns the response; the default follows redirects to https addresses
+    only. The download is refused (``DownloadRefused``) and the partial file removed when the body is larger
+    than ``max_bytes`` or the fetch runs past ``deadline_seconds``.
     """
     target = Path(path)
     if target.is_file():
@@ -55,9 +102,24 @@ def ensure_file(path: str, url: str, sha256: str, *, opener=urllib.request.urlop
     os.close(descriptor)
     temporary = Path(temporary_name)
     digest = hashlib.sha256()
+    opener = opener or _open_https_only
+    started = time.monotonic()
+    received = 0
     try:
         with opener(url, timeout=timeout) as response, open(temporary, "wb") as out:
-            for block in iter(lambda: response.read(CHUNK), b""):
+            declared = _declared_length(response)
+            if declared is not None and declared > max_bytes:
+                raise DownloadRefused(f"{target.name} is larger than the {max_bytes} bytes a download may be; it was not fetched.")
+            read = getattr(response, "read1", None) or response.read
+            while True:
+                if time.monotonic() - started > deadline_seconds:
+                    raise DownloadRefused(f"Downloading {target.name} took longer than {deadline_seconds:g} seconds; it was discarded.")
+                block = read(_READ_SIZE)
+                if not block:
+                    break
+                received += len(block)
+                if received > max_bytes:
+                    raise DownloadRefused(f"{target.name} is larger than the {max_bytes} bytes a download may be; it was discarded.")
                 digest.update(block)
                 out.write(block)
         if digest.hexdigest() != sha256.lower():
