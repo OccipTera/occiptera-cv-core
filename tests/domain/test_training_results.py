@@ -65,8 +65,9 @@ def test_document_sizes():
     detect = CONTRACT.metric_ids_for("ultralytics.detect")
     assert len(_raw(_series(1000, detect))) < 200_000
     assert len(_raw(_series(80, detect))) < 15_000
-    # Segmentation and oriented boxes add eight more numbers an epoch; a full series is still far below the 2 MB limit.
-    assert len(_raw(_series(1000))) < 400_000
+    # Segmentation, oriented boxes and classification add more numbers an epoch (this is every metric at once);
+    # a full series is still far below the 2 MB limit.
+    assert len(_raw(_series(1000))) < 500_000
 
 
 def test_series_roundtrip_and_limit():

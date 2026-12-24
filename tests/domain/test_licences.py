@@ -365,9 +365,9 @@ def test_an_override_whose_values_have_no_vocabulary_text_is_refused():
 
     contract_text = yaml.safe_load(CONTRACT_TEXT)
     without(contract_text, "obligations", "attribution")
-    without(contract_text, "hostedUse", "unknown")
+    without(contract_text, "hostedUse", "no")
     contract = parse_training_contract(yaml.safe_dump(contract_text))
     with pytest.raises(ValueError, match=r"training model 'm'.*obligation 'attribution' has no text"):
         parse_catalog(CATALOG_HEAD + "  - {id: m, name: M, licence: {obligations: [attribution]}}\n", contract)
     with pytest.raises(ValueError, match=r"training model 'm'.*hosted use has no text"):
-        parse_catalog(CATALOG_HEAD + "  - {id: m, name: M, licence: {commercialHostedUse: unknown}}\n", contract)
+        parse_catalog(CATALOG_HEAD + "  - {id: m, name: M, licence: {commercialHostedUse: 'no'}}\n", contract)
