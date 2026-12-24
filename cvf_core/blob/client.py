@@ -14,10 +14,13 @@ from __future__ import annotations
 
 import io
 import logging
+import re
 import time
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
 from pathlib import Path
-from typing import Any, BinaryIO, Callable, Iterable
+from typing import Any, BinaryIO, Callable, Iterable, Iterator
 
 from azure.core.exceptions import (
     ClientAuthenticationError,
@@ -47,6 +50,75 @@ class BlobStorageError(Exception):
     """
 
 
+class BlobRangeError(BlobStorageError):
+    """The range starts at or past the end of the blob (HTTP 416). ``size`` is the blob's size when storage told it."""
+
+    def __init__(self, message: str, size: int | None = None) -> None:
+        super().__init__(message)
+        self.size = size
+
+
+# The largest piece a range stream hands out unless the caller asks for another.
+RANGE_STREAM_CHUNK_BYTES = 4 * 1024 * 1024
+# How much is read from the connection at a time (the SDK's default is 4 KiB). A range stream hands out its
+# first piece once this much has arrived, so it bounds the wait for the first byte.
+_CONNECTION_BLOCK_BYTES = 256 * 1024
+_CONTENT_RANGE = re.compile(r"bytes (\d+)-(\d+)/(\d+)")
+
+
+@dataclass
+class RangeStream:
+    """One open range read: the blob's facts and an iterator over the range's bytes (usable once).
+
+    ``size`` is the **whole blob's** size and ``offset``/``length`` what the iterator yields (``length`` is cut
+    at the end of the blob), so ``Content-Range`` is ``bytes {offset}-{offset + length - 1}/{size}``.
+    ``etag`` has no quotes, as in ``get_properties``. A failure while iterating raises
+    ``BlobStorageError``.
+    """
+
+    size: int
+    offset: int
+    length: int
+    etag: str
+    last_modified: datetime
+    chunks: Iterator[bytes]
+
+    def __iter__(self) -> Iterator[bytes]:
+        return self.chunks
+
+
+def check_range_arguments(offset: int, length: int, chunk_size: int) -> None:
+    if offset < 0 or length < 1 or chunk_size < 1:
+        raise ValueError("offset must be >= 0, length and chunk_size >= 1")
+
+
+def _total_from_content_range(value: Any) -> int | None:
+    total = str(value or "").rpartition("/")[2]
+    return int(total) if total.isdigit() else None
+
+
+def _wait_for_copy(dest: Any, started: Any, dest_key: str) -> None:
+    """Wait until a server-side copy into ``dest`` has finished; a failed or aborted copy raises ``BlobStorageError``.
+
+    A copy inside one account normally finishes at once and says so in the answer to the start call. Otherwise the blob's
+    properties carry the status as ``props.copy.status`` (there is no ``copy_status`` on them, only on the start answer).
+    """
+    import time as _time
+
+    status = (started or {}).get("copy_status")
+    for _ in range(max(1, int(get_tunables().blob_copy_timeout_seconds / 0.5))):
+        if status == "success":
+            return
+        if status in ("failed", "aborted"):
+            raise BlobStorageError(f"copy failed for {dest_key}")
+        _time.sleep(0.5)
+        copy = getattr(dest.get_blob_properties(), "copy", None)
+        if copy is None:
+            return  # not a copied blob: nothing to wait for
+        status = getattr(copy, "status", None)
+    raise BlobStorageError(f"copy did not complete for {dest_key}")
+
+
 def _is_transient(exc: Exception) -> bool:
     """True for errors worth retrying (throttling / server / network)."""
     if isinstance(exc, (ServiceRequestError, IncompleteReadError, ConnectionError, TimeoutError)):
@@ -68,6 +140,10 @@ def _wrap(exc: Exception, context: str) -> BlobStorageError:
     return BlobStorageError(f"{context}: {exc}")
 
 
+_DISPOSITION = r'attachment; filename="[A-Za-z0-9._+-]{1,150}"'
+_DOWNLOAD_TYPES = ("application/octet-stream", "application/json", "text/plain; charset=utf-8")
+
+
 class BlobClient:
     """Lazily creates and caches per-container ``ContainerClient`` handles."""
 
@@ -81,10 +157,11 @@ class BlobClient:
             self._service_client = BlobServiceClient(
                 account_url=settings.account_url,
                 credential=self._credential,
+                connection_data_block_size=_CONNECTION_BLOCK_BYTES,
             )
         elif settings.connection_string:
             self._service_client = BlobServiceClient.from_connection_string(
-                settings.connection_string
+                settings.connection_string, connection_data_block_size=_CONNECTION_BLOCK_BYTES
             )
         else:
             raise ValueError("Blob connection string is required in connection_string mode")
@@ -343,6 +420,93 @@ class BlobClient:
                 raise FileNotFoundError(f"blob not found: {container}/{key}") from exc
             raise
 
+    def open_range_stream(
+        self,
+        container: str,
+        key: str,
+        offset: int,
+        length: int,
+        *,
+        chunk_size: int = RANGE_STREAM_CHUNK_BYTES,
+        etag: str | None = None,
+    ) -> RangeStream:
+        """Open ``[offset, offset+length)`` of a blob with **one** HTTP GET and stream its body as it arrives.
+
+        The facts (size, ETag, last modified) are headers of that same response, so no properties read is
+        needed. ``download_blob`` is not used: it holds back the first byte until it has the whole range (up
+        to 32 MiB), so this calls the SDK's generated download operation, which keeps the client's
+        authentication, retries and error types. A connection lost in the body is not resumed: the iterator
+        raises. ``chunk_size`` is the largest piece the iterator yields; pieces are also no larger than one
+        connection read (256 KiB). With ``etag`` the read is conditional (``If-Match``).
+
+        The connection is held until the iterator is finished or discarded.
+
+        Raises ``FileNotFoundError`` (missing blob), ``BlobModifiedError`` (``etag`` no longer matches),
+        ``BlobRangeError`` (``offset`` at or past the end) and ``BlobStorageError`` (anything else).
+        """
+        check_range_arguments(offset, length, chunk_size)
+        context = f"open_range_stream {container}/{key}"
+
+        def _op() -> Any:
+            blob = self._container(container).get_blob_client(key)
+            conditions = None
+            if etag:
+                # Private to the SDK, like the operation below; imported here so that a release which moves it
+                # breaks only a conditional read, not every service that imports this module.
+                from azure.storage.blob._generated.models import ModifiedAccessConditions
+
+                quoted = etag if etag.startswith(('"', "W/")) else f'"{etag}"'
+                conditions = ModifiedAccessConditions(if_match=quoted)
+            # The generated operation (private to the SDK; tests/blob/test_range_stream.py drives it over HTTP).
+            return blob._client.blob.download(
+                range=f"bytes={offset}-{offset + length - 1}",
+                modified_access_conditions=conditions,
+                decompress=False,  # the range counts the stored bytes
+                cls=lambda pipeline_response, body, _headers: (pipeline_response.http_response, body),
+            )
+
+        try:
+            response, body = self._execute(_op, context)
+        except BlobStorageError as exc:
+            cause = exc.__cause__ or exc
+            if _is_missing(cause):
+                raise FileNotFoundError(f"blob not found: {container}/{key}") from exc
+            status = getattr(cause, "status_code", None)
+            if status == 412:
+                raise BlobModifiedError(f"blob changed since it was checked: {container}/{key}") from exc
+            if status == 416:
+                headers = getattr(getattr(cause, "response", None), "headers", None) or {}
+                raise BlobRangeError(f"{context}: range starts past the end of the blob",
+                                     _total_from_content_range(headers.get("Content-Range"))) from exc
+            raise
+
+        headers = response.headers
+        served = _CONTENT_RANGE.fullmatch(str(headers.get("Content-Range") or ""))
+        if served is None or int(served[1]) != offset:
+            response.internal_response.close()
+            raise BlobStorageError(f"{context}: storage did not answer with the range asked for")
+        expected = int(served[2]) - offset + 1
+
+        def _chunks() -> Iterator[bytes]:
+            sent = 0
+            try:
+                for piece in body:
+                    for start in range(0, len(piece), chunk_size):
+                        part = piece[start:start + chunk_size]
+                        sent += len(part)
+                        yield part
+            except Exception as exc:  # noqa: BLE001 - one exception type out of this module
+                raise _wrap(exc, context) from exc
+            finally:
+                response.internal_response.close()
+            if sent != expected:
+                raise BlobStorageError(f"{context}: got {sent} bytes of {expected}")
+
+        return RangeStream(
+            size=int(served[3]), offset=offset, length=expected, etag=str(headers.get("ETag") or "").strip('"'),
+            last_modified=parsedate_to_datetime(headers["Last-Modified"]), chunks=_chunks(),
+        )
+
     def stage_block(self, container: str, key: str, block_id: str, data: BinaryIO, size: int | None = None) -> None:
         """Stage one block of a block-blob upload (``PUT ...?comp=block``).
 
@@ -478,21 +642,7 @@ class BlobClient:
         def _op() -> None:
             src = self._container(src_container).get_blob_client(src_key)
             dest = self._container(dest_container).get_blob_client(dest_key)
-            started = dest.start_copy_from_url(src.url)
-            # A copy inside one account normally finishes at once and says so: no need to ask again.
-            if (started or {}).get("copy_status") == "success":
-                return
-            import time as _time
-
-            for _ in range(max(1, int(get_tunables().blob_copy_timeout_seconds / 0.5))):
-                props = dest.get_blob_properties()
-                status = getattr(props.copy, "status", None) if getattr(props, "copy", None) else None
-                if status in (None, "success"):
-                    return
-                if status in ("failed", "aborted"):
-                    raise BlobStorageError(f"copy failed for {dest_key}")
-                _time.sleep(0.5)
-            raise BlobStorageError(f"copy did not complete for {dest_key}")
+            _wait_for_copy(dest, dest.start_copy_from_url(src.url), dest_key)
 
         self._execute(_op, f"copy {src_container}/{src_key} -> {dest_container}/{dest_key}")
 
@@ -511,20 +661,7 @@ class BlobClient:
             src = self._container(container).get_blob_client(src_key)
             dest = self._container(container).get_blob_client(dest_key)
             # Server-side copy (same account) — no data through the API.
-            dest.start_copy_from_url(src.url)
-            # Poll until the copy completes (bounded). A fresh copy reports
-            # copy_status as None/pending until the service flips it to success.
-            import time as _time
-
-            for _ in range(max(1, int(get_tunables().blob_copy_timeout_seconds / 0.5))):
-                props = dest.get_blob_properties()
-                status = getattr(props, "copy_status", None)
-                if status == "success":
-                    return
-                if status == "failed":
-                    raise BlobStorageError(f"copy failed for {dest_key}")
-                _time.sleep(0.5)
-            raise BlobStorageError(f"copy did not complete for {dest_key}")
+            _wait_for_copy(dest, dest.start_copy_from_url(src.url), dest_key)
 
         self._execute(_op, f"move {container}/{src_key} -> {dest_key}")
         # Delete the source only after a confirmed copy.
@@ -598,7 +735,10 @@ class BlobClient:
         url = str(getattr(self._service_client, "url", "") or "")
         return "https" if url.lower().startswith("https://") else None
 
-    def _blob_sas(self, container: str, key: str, permissions, expiry: datetime) -> str:
+    def _blob_sas(
+        self, container: str, key: str, permissions, expiry: datetime,
+        *, content_disposition: str | None = None, content_type: str | None = None,
+    ) -> str:
         from azure.storage.blob import generate_blob_sas
 
         account_name = self._service_client.account_name
@@ -617,6 +757,8 @@ class BlobClient:
                 expiry=expiry,
                 start=start,
                 protocol=protocol,
+                content_disposition=content_disposition,
+                content_type=content_type,
             )
 
         delegation_key = self._delegation_key(expiry)
@@ -629,6 +771,8 @@ class BlobClient:
             expiry=expiry,
             start=start,
             protocol=protocol,
+            content_disposition=content_disposition,
+            content_type=content_type,
         )
 
     def _delegation_key(self, expiry: datetime):
@@ -707,17 +851,28 @@ class BlobClient:
         return self._public_url(f"{url}{sep}{sas}")
 
     def generate_download_sas(
-        self, container: str, key: str, expiry_seconds: int | None = None, *, internal: bool = False
+        self, container: str, key: str, expiry_seconds: int | None = None, *, internal: bool = False,
+        content_disposition: str | None = None, content_type: str | None = None,
     ) -> str:
-        """A presigned read URL for a blob (dataset previews / video serving)."""
+        """A presigned read URL for a blob (dataset previews / video serving).
+
+        ``content_disposition`` and ``content_type`` set the response headers storage sends for this link
+        (``rscd`` and ``rsct``), so a download link can be an attachment of a fixed type.
+        """
         from azure.storage.blob import BlobSasPermissions
 
+        if content_disposition is not None and not re.fullmatch(_DISPOSITION, content_disposition):
+            raise ValueError('content_disposition must be: attachment; filename="<plain name>"')
+        if content_type is not None and content_type not in _DOWNLOAD_TYPES:
+            raise ValueError("content_type is not one of the allowed download types")
         ttl = expiry_seconds or self._settings.signed_url_ttl_seconds
         sas = self._blob_sas(
             container,
             key,
             BlobSasPermissions(read=True),
             datetime.now(timezone.utc) + timedelta(seconds=ttl),
+            content_disposition=content_disposition,
+            content_type=content_type,
         )
         url = self._container(container).get_blob_client(key).url
         sep = "&" if "?" in url else "?"
@@ -727,4 +882,4 @@ class BlobClient:
         return full if internal else self._public_url(full)
 
 
-__all__ = ["BlobClient", "BlobStorageError", "BlobModifiedError"]
+__all__ = ["BlobClient", "BlobStorageError", "BlobModifiedError", "BlobRangeError", "RangeStream"]

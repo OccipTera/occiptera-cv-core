@@ -1,4 +1,4 @@
-"""Worker -> API event delivery (plan 04 §4.3).
+"""Worker -> API event delivery.
 
 A bounded, thread-safe buffer with one background thread that posts batches to
 the worker API (``events:batch``). Producers never block on the network: when
@@ -26,6 +26,10 @@ _DATA_KEYS = {
     "stage": "stage",
     "epoch": "epoch",
     "epochs_total": "epochsTotal",
+    "elapsed_seconds": "elapsedSeconds",
+    "error_category": "errorCategory",
+    "exit_code": "exitCode",
+    "annotation_count": "annotationCount",
 }
 
 
@@ -98,7 +102,8 @@ def legacy_sink(emit: Callable[[dict[str, Any]], None], default_scope: str):
         data = {wire: metadata[name] for name, wire in _DATA_KEYS.items() if metadata.get(name) is not None}
         emit({
             "scope": scope,
-            "type": "progress" if event.endswith(".progress") else "log",
+            # A progress event that marks a step (a 10% milestone) is a line of its own; the ticks only move the bar.
+            "type": "progress" if event.endswith(".progress") and not metadata.get("milestone") else "log",
             "level": level,
             "event": event,
             "message": message,

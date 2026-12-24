@@ -1,4 +1,4 @@
-"""Job-ownership guard (plan AUTH-FULL-PIPELINE-AND-USER-SCOPING-PLAN.md).
+"""Job-ownership guard.
 
 Ownership lives on the job row ONLY (``TrackingJobs.userId``). Every other
 table is reached through a job (partition key or ``jobId`` reference), so one
@@ -24,7 +24,7 @@ def user_owns_job(user: Any, job: Any, disabled_mode: bool) -> bool:
     is the only user, so unowned jobs resolve to the caller instead of
     404ing — this keeps local dev and the test suite working without
     stamping every pre-existing row. In ``oidc`` mode an unowned job is
-    invisible to everyone (no data migration, per the plan).
+    invisible to everyone (no data migration).
     """
     if job.user_id == user.user_id:
         return True

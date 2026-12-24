@@ -4,14 +4,18 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "occiptera-cv-core"
-version = "0.1.0"
+version = "0.15.0"
 description = "Code the API and the workers share: queue messages, blob access, settings, domain rules, auth, logging and the worker runtime."
 readme = "README.md"
 requires-python = ">=3.12"
-# Names only: each service pins the exact versions (with hashes) in its own lock file.
+# Names only: each service pins the exact versions (with hashes) in its own lock file. The one range is
+# azure-storage-blob: open_range_stream calls an operation private to that SDK, so a newer minor version is
+# allowed here only after tests/blob/test_range_stream.py has passed on it.
 dependencies = [
+  "azure-appconfiguration",
   "azure-identity",
-  "azure-storage-blob",
+  "azure-keyvault-secrets",
+  "azure-storage-blob>=12.25,<12.32",
   "azure-storage-queue",
   "cryptography",
   "httpx",
@@ -24,17 +28,19 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-test = ["pytest", "ruff"]
+test = ["pytest", "ruff", "opencv-python-headless"]
+geometry = ["opencv-python-headless"]
 
 [tool.setuptools.packages.find]
 include = ["cvf_core*"]
 
 [tool.setuptools.package-data]
 "cvf_core.settings" = ["defaults.json"]
-"cvf_core.domain" = ["catalog.yaml"]
+"cvf_core.domain" = ["catalog.yaml", "workloads.yaml", "training_contract.yaml", "licences/*.txt"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["slow: takes tens of seconds; deselect with -m \"not slow\""]
 pythonpath = ["."]
 
 [tool.ruff]

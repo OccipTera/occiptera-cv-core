@@ -13,27 +13,46 @@ None from ``exists``/``get_size``; a down store is simulated by setting
 
 from __future__ import annotations
 
+import hashlib
 import shutil
+import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, BinaryIO
+from typing import Any, BinaryIO, Iterator
 
-from cvf_core.blob.client import BlobStorageError
+from cvf_core.blob.client import (
+    RANGE_STREAM_CHUNK_BYTES,
+    BlobModifiedError,
+    BlobRangeError,
+    BlobStorageError,
+    RangeStream,
+    check_range_arguments,
+)
 
 
 class FakeBlobClient:
-    def __init__(self, root: Path | str) -> None:
+    def __init__(self, root: Path | str, *, latency_seconds: float = 0.0) -> None:
         self._root = Path(root)
         self._root.mkdir(parents=True, exist_ok=True)
         self.healthy = True
         self.containers: set[str] = set()
+        # Simulated per-call network latency for the transfer operations
+        # (upload / download / delete); 0 keeps the fake instant.
+        self.latency_seconds = float(latency_seconds)
+        # One entry per storage call ("<operation> <container>/<key>"), so a test can count them.
+        self.calls: list[str] = []
 
     def _blob_path(self, container: str, key: str) -> Path:
         return self._root / container / key
 
     def _check(self, context: str) -> None:
+        self.calls.append(context)
         if not self.healthy:
             raise BlobStorageError(f"{context}: store is down (fake)")
+
+    def _sleep(self) -> None:
+        if self.latency_seconds:
+            time.sleep(self.latency_seconds)
 
     # -- container handling -------------------------------------------------
 
@@ -61,6 +80,7 @@ class FakeBlobClient:
         size_hint: int | None = None,
     ) -> int:
         self._check(f"upload {container}/{key}")
+        self._sleep()
         dest = self._blob_path(container, key)
         dest.parent.mkdir(parents=True, exist_ok=True)
         blocks = dest.parent / f"{key}.blocks"
@@ -90,14 +110,13 @@ class FakeBlobClient:
 
     def download(self, container: str, key: str, dest: Path, *, etag: str | None = None) -> int:
         self._check(f"download {container}/{key}")
+        self._sleep()
         src = self._blob_path(container, key)
         if not src.is_file():
             raise FileNotFoundError(f"blob not found: {container}/{key}")
         if etag:
             current = self.get_properties(container, key)
             if current is None or current["etag"] != etag.strip('"'):
-                from cvf_core.blob.client import BlobModifiedError
-
                 raise BlobModifiedError(f"blob changed since it was checked: {container}/{key}")
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(src, dest)
@@ -120,11 +139,48 @@ class FakeBlobClient:
         path = self._blob_path(container, key)
         if not path.is_file():
             return None
-        import hashlib
+        return {"size": path.stat().st_size, "etag": self._etag(path), "content_type": None}
 
+    @staticmethod
+    def _etag(path: Path) -> str:
         stat = path.stat()
-        etag = hashlib.md5(f"{stat.st_size}-{stat.st_mtime_ns}".encode()).hexdigest()
-        return {"size": stat.st_size, "etag": etag, "content_type": None}
+        return hashlib.md5(f"{stat.st_size}-{stat.st_mtime_ns}".encode()).hexdigest()
+
+    def open_range_stream(
+        self,
+        container: str,
+        key: str,
+        offset: int,
+        length: int,
+        *,
+        chunk_size: int = RANGE_STREAM_CHUNK_BYTES,
+        etag: str | None = None,
+    ) -> RangeStream:
+        """Mirrors ``BlobClient.open_range_stream`` (the range is read when it is opened)."""
+        check_range_arguments(offset, length, chunk_size)
+        self._check(f"open_range_stream {container}/{key}")
+        self._sleep()
+        src = self._blob_path(container, key)
+        if not src.is_file():
+            raise FileNotFoundError(f"blob not found: {container}/{key}")
+        current = self._etag(src)
+        if etag and current != etag.strip('"'):
+            raise BlobModifiedError(f"blob changed since it was checked: {container}/{key}")
+        stat = src.stat()
+        if offset >= stat.st_size:
+            raise BlobRangeError(f"open_range_stream {container}/{key}: range starts past the end", stat.st_size)
+        with src.open("rb") as handle:
+            handle.seek(offset)
+            data = handle.read(length)
+
+        def _chunks() -> Iterator[bytes]:
+            for start in range(0, len(data), chunk_size):
+                yield data[start:start + chunk_size]
+
+        return RangeStream(
+            size=stat.st_size, offset=offset, length=len(data), etag=current,
+            last_modified=datetime.fromtimestamp(stat.st_mtime, timezone.utc), chunks=_chunks(),
+        )
 
     # -- locks ----------------------------------------------------------------
 
@@ -223,6 +279,7 @@ class FakeBlobClient:
 
     def delete(self, container: str, key: str) -> bool:
         self._check(f"delete {container}/{key}")
+        self._sleep()
         src = self._blob_path(container, key)
         blocks = src.parent / f"{key}.blocks"
         if blocks.is_dir():

@@ -22,12 +22,18 @@ import mimetypes
 import os
 import shutil
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path, PurePosixPath
 
 from cvf_core.blob import keys
 from cvf_core.blob.client import BlobClient
 from cvf_core.settings import HasStagingSettings
+from cvf_core.settings.tunables import get_tunables
+
+# How many names one ``prepare`` announcement carries (the brokered client asks
+# the broker for links in batches of this size).
+_PREPARE_BATCH_SIZE = 500
 
 logger = logging.getLogger(__name__)
 
@@ -55,6 +61,46 @@ class StagingArea:
         if target == resolved_root or not target.is_relative_to(resolved_root):
             raise ValueError("Staging path escapes its configured root")
         return target
+
+    # -- transfer helpers ---------------------------------------------------
+
+    def _announce(self, container: str, names: Sequence[str], mode: str) -> None:
+        """Tell a client that wants to know which names are about to move.
+
+        The real ``BlobClient`` has no ``prepare`` (there is nothing to
+        prepare); a brokered client asks the broker for signed links in
+        batches of ``_PREPARE_BATCH_SIZE`` names and keeps them until shortly
+        before they expire.
+        """
+        prepare = getattr(self._client, "prepare", None)
+        if prepare is None:
+            return
+        for start in range(0, len(names), _PREPARE_BATCH_SIZE):
+            prepare(container, list(names[start : start + _PREPARE_BATCH_SIZE]), mode)
+
+    def _concurrency(self) -> int:
+        return max(1, int(get_tunables().staging_transfer_concurrency))
+
+    def _run_transfers(self, operations: Sequence[Callable[[], int]]) -> int:
+        """Run the transfers on a bounded thread pool and sum their results.
+
+        A failed transfer cancels the ones not started yet and re-raises the
+        first failure. With one worker (or a single transfer) this is exactly
+        the old one-at-a-time loop.
+        """
+        if len(operations) <= 1:
+            return sum(operation() for operation in operations)
+        total = 0
+        with ThreadPoolExecutor(max_workers=self._concurrency()) as pool:
+            futures = [pool.submit(operation) for operation in operations]
+            for future in futures:
+                try:
+                    total += future.result()
+                except BaseException:
+                    for pending in futures:
+                        pending.cancel()
+                    raise
+        return total
 
     # -- videos -------------------------------------------------------------
 
@@ -157,6 +203,8 @@ class StagingArea:
         root.mkdir(parents=True, exist_ok=True)
         blobs = self._client.list_blobs(container, prefix)
         remote_names: set[str] = set()
+        downloads: list[Callable[[], int]] = []
+        download_names: list[str] = []
         for blob in blobs:
             name = str(blob["name"])
             if not name.startswith(prefix):
@@ -177,9 +225,18 @@ class StagingArea:
                     if remote_mtime is not None:
                         os.utime(target, (remote_mtime, remote_mtime))
                     continue
-            self._client.download(container, name, target)
-            if remote_mtime is not None:
-                os.utime(target, (remote_mtime, remote_mtime))
+
+            def download_one(name: str = name, target: Path = target, remote_mtime: float | None = remote_mtime) -> int:
+                self._client.download(container, name, target)
+                if remote_mtime is not None:
+                    os.utime(target, (remote_mtime, remote_mtime))
+                return 1
+
+            downloads.append(download_one)
+            download_names.append(name)
+
+        self._announce(container, download_names, "read")
+        self._run_transfers(downloads)
 
         if include is None:
             for local in root.rglob("*"):
@@ -218,15 +275,16 @@ class StagingArea:
             for item in self._client.list_blobs(container, prefix)
         }
 
+        to_delete: list[str] = []
         if delete_missing:
-            for name in remote.keys() - expected.keys():
-                self._client.delete(container, name)
+            to_delete.extend(sorted(remote.keys() - expected.keys()))
         for relative in delete_paths:
             name = f"{prefix}{relative}"
-            if name in remote and name not in expected:
-                self._client.delete(container, name)
+            if name in remote and name not in expected and name not in to_delete:
+                to_delete.append(name)
 
-        uploaded = 0
+        uploads: list[Callable[[], int]] = []
+        upload_names: list[str] = []
         for name, path in expected.items():
             stat = path.stat()
             existing = remote.get(name)
@@ -238,17 +296,28 @@ class StagingArea:
                 and stat.st_mtime <= modified.timestamp()
             ):
                 continue
-            content_type, _ = mimetypes.guess_type(path.name)
-            with path.open("rb") as stream:
-                self._client.upload_stream(
-                    stream,
-                    container,
-                    name,
-                    content_type=content_type,
-                    size_hint=stat.st_size,
-                )
-            uploaded += 1
-        return uploaded
+
+            def upload_one(path: Path = path, name: str = name) -> int:
+                stat = path.stat()
+                content_type, _ = mimetypes.guess_type(path.name)
+                with path.open("rb") as stream:
+                    self._client.upload_stream(
+                        stream,
+                        container,
+                        name,
+                        content_type=content_type,
+                        size_hint=stat.st_size,
+                    )
+                return 1
+
+            uploads.append(upload_one)
+            upload_names.append(name)
+
+        # Deletes of stale blobs finish before any upload starts (as before).
+        # Deletes are not announced: a brokered client deletes through the broker's own call, not through signed links.
+        self._run_transfers([lambda name=name: int(self._client.delete(container, name)) for name in to_delete])
+        self._announce(container, upload_names, "write")
+        return self._run_transfers(uploads)
 
     def publish_file(self, container: str, key: str, source: Path) -> int:
         """Publish one changed file without transferring its sibling artifacts."""

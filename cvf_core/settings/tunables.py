@@ -1,4 +1,4 @@
-"""Validated, documented tunables (plan 09).
+"""Validated, documented tunables.
 
 Every deployment-dependent or business-tunable value that used to be a literal
 in the code is declared once here: environment variable, type, default, bounds
@@ -19,7 +19,7 @@ from typing import Any, Callable
 class Tunable:
     key: str  # attribute name on ``Tunables``
     env: str
-    kind: str  # "int" | "float" | "csv"
+    kind: str  # "int" | "float" | "bool" | "str" | "list" | "csv"
     default: Any
     doc: str
     minimum: float | None = None
@@ -89,12 +89,25 @@ TUNABLES: tuple[Tunable, ...] = (
             "A QUEUED run unclaimed for this long gets its message sent again (lost enqueue recovery).", 60, 86400, "api"),
     Tunable("dispatch_max_active_runs_per_user", "DISPATCH_MAX_ACTIVE_RUNS_PER_USER", "int", 3,
             "Most tracking, re-anchor and training runs one user can have queued or running at once. 0 means no limit.", 0, 1000, "api"),
+    Tunable("model_export_daily_cloud_limit", "MODEL_EXPORT_DAILY_CLOUD_LIMIT", "int", 10,
+            "Most model exports one user can start per day on the cloud workers. 0 means no cloud exports.", 0, 1000, "api"),
     Tunable("publish_max_concurrent_per_user", "PUBLISH_MAX_CONCURRENT_PER_USER", "int", 1,
             "Most dataset-version builds one user can have running at once; further publishes wait in a queue. "
             "Other users are not delayed by this limit. 0 means no limit.", 0, 1000, "api"),
+    Tunable("health_auto_start", "HEALTH_AUTO_START", "bool", True,
+            "Start the dataset-health check by itself when a version becomes ready. Off: the check runs only when a user asks for it.", None, None, "api"),
+    Tunable("health_max_active_per_user", "HEALTH_MAX_ACTIVE_PER_USER", "int", 2,
+            "Most dataset-health checks one user can have queued or running at once. 0 means no limit.", 0, 1000, "api"),
+    Tunable("health_max_failed_per_version", "HEALTH_MAX_FAILED_PER_VERSION", "int", 3,
+            "Failed dataset-health attempts after which a version is not checked again until the cause is fixed.", 1, 100, "api"),
+    Tunable("health_max_seconds", "HEALTH_MAX_SECONDS", "int", 1200,
+            "Wall-clock limit of one dataset-health check (decoding the video is most of it).", 60, 7200, "worker"),
     Tunable("publish_copy_workers", "PUBLISH_COPY_WORKERS", "int", 16,
             "Storage requests a dataset-version build runs side by side (one per frame: read, write and copy its masks). "
             "The build waits on storage, not the CPU, so more is faster until the storage account throttles.", 1, 64, "api"),
+    Tunable("staging_transfer_concurrency", "STAGING_TRANSFER_CONCURRENCY", "int", 16,
+            "Blob transfers the staging area (stage_prefix, publish_directory) runs side by side. "
+            "The transfers wait on storage, not the CPU, so more is faster until the storage account throttles.", 1, 64, "api,worker"),
     Tunable("dispatch_reconcile_interval_seconds", "DISPATCH_RECONCILE_INTERVAL_SECONDS", "int", 60,
             "How often the reconciler repairs expired leases and lost messages. 0 disables it.", 0, 3600, "api"),
     Tunable("job_requests_container", "JOB_REQUESTS_CONTAINER", "str", "job-requests",
@@ -142,12 +155,38 @@ TUNABLES: tuple[Tunable, ...] = (
             "Most frames accepted in one video.", 1, 100_000_000, "api,worker"),
     Tunable("media_probe_timeout_seconds", "MEDIA_PROBE_TIMEOUT_SECONDS", "int", 120,
             "Time limit for each ffprobe / ffmpeg call.", 5, 3600, "worker"),
+    Tunable("video_range_max_bytes", "VIDEO_RANGE_MAX_BYTES", "int", 8 * 1024**2,
+            "Most bytes the video route answers an open-ended range (bytes=N-) with; the browser asks again as it plays.",
+            1024**2, 64 * 1024**2, "api"),
+    Tunable("review_batch_max_frames", "REVIEW_BATCH_MAX_FRAMES", "int", 64,
+            "Most frames one review batch request returns.", 1, 64, "api"),
+    Tunable("playback_copy_enabled", "PLAYBACK_COPY_ENABLED", "bool", False,
+            "Make smaller playback copies of heavy videos (costs compute and storage). Off: the player uses the source.",
+            None, None, "api"),
+    Tunable("playback_copy_max_height", "PLAYBACK_COPY_MAX_HEIGHT", "int", 1080,
+            "A video taller than this gets a playback copy, and the copy is at most this tall.", 144, 4320, "api"),
+    Tunable("playback_copy_max_bitrate", "PLAYBACK_COPY_MAX_BITRATE", "int", 12_000_000,
+            "A video with a higher bit rate (bits per second) than this gets a playback copy.", 100_000, 1_000_000_000, "api"),
+    Tunable("playback_copy_max_keyframe_seconds", "PLAYBACK_COPY_MAX_KEYFRAME_SECONDS", "float", 2.0,
+            "A video with a longer gap between keyframes than this gets a playback copy.", 0.1, 600.0, "api"),
+    Tunable("playback_copy_crf", "PLAYBACK_COPY_CRF", "int", 23,
+            "x264 quality of the playback copy (lower is better and bigger).", 15, 40, "api"),
+    Tunable("playback_copy_maxrate", "PLAYBACK_COPY_MAXRATE", "int", 14_000_000,
+            "Highest bit rate (bits per second) of the playback copy.", 500_000, 100_000_000, "api"),
+    Tunable("playback_copy_disk_budget_bytes", "PLAYBACK_COPY_DISK_BUDGET_BYTES", "int", 6 * 1024**3,
+            "Largest playback copy the job's disk allows; long videos get a lower bit rate to fit it.",
+            100 * 1024**2, 100 * 1024**3, "api"),
+    Tunable("playback_copy_timeout_seconds", "PLAYBACK_COPY_TIMEOUT_SECONDS", "int", 14400,
+            "Time limit for encoding one playback copy.", 60, 86400, "worker"),
     Tunable("max_request_body_bytes", "MAX_REQUEST_BODY_BYTES", "int", 10 * 1024 * 1024,
             "Largest accepted request body (all API requests are JSON; videos upload straight to blob). 0 disables.", 0, 1024 * 1024 * 1024, "api"),
     Tunable("rate_limit_read_per_minute", "RATE_LIMIT_READ_PER_MINUTE", "int", 1200,
             "Per-user (else per-IP) read requests allowed per minute. 0 disables the limit.", 0, 1000000, "api"),
     Tunable("rate_limit_write_per_minute", "RATE_LIMIT_WRITE_PER_MINUTE", "int", 600,
             "Per-user (else per-IP) command requests (POST/PUT/PATCH/DELETE) allowed per minute. 0 disables the limit.", 0, 1000000, "api"),
+    Tunable("rate_limit_video_per_minute", "RATE_LIMIT_VIDEO_PER_MINUTE", "int", 6000,
+            "Per-user requests per minute to the video route made with a playback ticket (each seek takes several). 0 disables the limit.",
+            0, 1000000, "api"),
     Tunable("allowed_video_extensions", "ALLOWED_VIDEO_EXTENSIONS", "csv", (".mp4", ".webm", ".mov"),
             "Comma-separated video file extensions accepted for upload.", None, None, "api"),
 )
@@ -178,6 +217,11 @@ def _parse(spec: Tunable, raw: str) -> Any:
         convert = float
     elif spec.kind == "str":
         return raw.strip()
+    elif spec.kind == "bool":
+        text = raw.strip().lower()
+        if text not in ("true", "false", "1", "0"):
+            raise ValueError(f"Environment variable {spec.env} must be true or false, got {raw!r}")
+        return text in ("true", "1")
     elif spec.kind == "list":
         items = tuple(p.strip().lower() for p in raw.split(",") if p.strip())
         if not items:
@@ -204,6 +248,10 @@ def _parse(spec: Tunable, raw: str) -> Any:
 
 
 def load_tunables(environ: dict[str, str] | None = None) -> Tunables:
+    if environ is None:
+        from cvf_core.settings.source import ensure_settings_sources
+
+        ensure_settings_sources()
     env = os.environ if environ is None else environ
     values: dict[str, Any] = {}
     for spec in TUNABLES:
@@ -226,6 +274,8 @@ def reset_tunables_cache() -> None:
 def _default_text(spec: Tunable) -> str:
     if spec.kind in ("csv", "list"):
         return ",".join(spec.default)
+    if spec.kind == "bool":
+        return "true" if spec.default else "false"
     if spec.kind == "str" and spec.default == "":
         return "(empty)"
     return str(spec.default)

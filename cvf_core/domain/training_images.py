@@ -1,7 +1,7 @@
 """Rebuilding YOLO training images from the original source video.
 
 Kept free of API-only imports so the training worker can use it: the API never
-decodes video (plan 07), the worker that trains does. ``cv2`` is imported only
+decodes video, the worker that trains does. ``cv2`` is imported only
 when images are actually extracted.
 """
 

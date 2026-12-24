@@ -1,0 +1,96 @@
+# One declaration per workload: which runtime role runs it, where it may run, what one run
+# needs on a machine, and what it may read and write through the artifact broker. The API
+# (placement, the broker's scope, the targets list), the worker repositories (the offload
+# conformance test) and the bundle build all read this file, so a new offloadable workload
+# is a change here plus its handler. Validated when first read (cvf_core/domain/workloads.py);
+# a typo fails loudly instead of at run time.
+version: 1
+
+workloads:
+  tracking.run:
+    runtime: tracking                 # the runtime role: which bundle (native) or image (Docker) runs it
+    targets: [cloud, machine]         # where it may run; absent "machine" = never sent to a connector
+    resources:                        # what one run needs on a machine; the server matches it against what a connector offers
+      gpus: 1                         # 0 for a CPU-only workload; >1 for a multi-GPU one
+      min_vram_mb: 6000               # per GPU
+      min_compute_capability: "7.5"   # CUDA 13 builds of PyTorch start at Turing (7.5): Volta is not in the bundles. Keep in step with the bundles' computeCapabilities
+      min_ram_mb: 8000
+      scratch_gb: 20                  # free disk in the run folder
+    priority: 5                       # order in a pool's waiting line (lower first)
+    max_runtime_minutes: 240          # the connector stops the run after this
+    cancel_grace_seconds: 60
+    min_connector: "0.1.0"            # a machine below it is shown "update the connector" for this workload only
+    machine_default: on               # whether a newly offloadable kind is allowed on existing machines
+    artifacts:                        # what a run may read and write through the broker, as templates over the
+      read:                           # request document the API wrote; {job_id} and {run_id} are the run's own
+        - { container: videos, blob: "{video_key}" }
+        - { container: datasets, prefix: "{job_id}/" }
+      write:
+        - { container: datasets, prefix: "{job_id}/" }
+  reanchor.run:
+    runtime: tracking
+    targets: [cloud, machine]
+    resources: { gpus: 1, min_vram_mb: 6000, min_compute_capability: "7.5", min_ram_mb: 8000, scratch_gb: 10 }
+    priority: 1                       # started from Fix while the user waits
+    max_runtime_minutes: 30
+    cancel_grace_seconds: 30
+    min_connector: "0.1.0"
+    machine_default: on
+    artifacts:
+      read:
+        - { container: videos, blob: "{video_key}" }
+        - { container: datasets, prefix: "{dataset_job_id}/" }
+      write:
+        - { container: datasets, prefix: "{dataset_job_id}/" }
+  training.run:
+    runtime: training
+    targets: [cloud, machine]
+    resources: { gpus: 1, min_vram_mb: 8000, min_compute_capability: "7.5", min_ram_mb: 16000, scratch_gb: 30 }
+    priority: 5
+    max_runtime_minutes: 720
+    cancel_grace_seconds: 120
+    min_connector: "0.1.0"
+    machine_default: on
+    artifacts:
+      read:
+        - { container: dataset-versions, prefix: "{version_prefix}", only: ["objects.json", "split.json", "labels/"], when: version_prefix }
+        - { container: dataset-versions, prefix: "{version_prefix}", only: ["masks/"], when: dataset_masks }
+        - { container: datasets, prefix: "{dataset_job_id}/", unless: version_prefix }
+        - { container: videos, blob: "{source_video.key}" }
+      write:
+        - { container: training, prefix: "{run_id}/" }
+  model.export:                       # weights -> another format; {run_id} here is the export id, never a training-run key
+    runtime: training
+    targets: [cloud, machine]
+    resources: { gpus: 0, min_vram_mb: 0, min_compute_capability: "7.5", min_ram_mb: 4000, scratch_gb: 2 }
+    priority: 3
+    max_runtime_minutes: 15
+    cancel_grace_seconds: 30
+    min_connector: "0.1.0"
+    machine_default: on
+    artifacts:                        # exact names only: the weights, the sample pictures and the one export blob
+      read:
+        - { container: training, blob: "{weights_key}" }
+        - { container: training, prefix: "{training_run_id}/results/predictions/" }
+      write:
+        - { container: training, blob: "{export_key}" }
+  compute.selftest:                   # the canary: proves the generic path without any kind-specific code
+    runtime: tracking
+    targets: [machine]
+    resources: { gpus: 1, min_vram_mb: 1000, min_compute_capability: "7.5", min_ram_mb: 2000, scratch_gb: 1 }
+    priority: 0
+    max_runtime_minutes: 5
+    cancel_grace_seconds: 10
+    min_connector: "0.1.0"
+    machine_default: on
+    visible: false                    # never offered in a picker; started by Run checks and by the end-to-end tests
+    artifacts:
+      read: []
+      write:
+        - { container: requests, prefix: "selftest/{run_id}/" }
+  media.probe:     { runtime: media, targets: [cloud] }
+  media.playback:  { runtime: media, targets: [cloud] }
+  quality.run:     { runtime: media, targets: [cloud] }
+  dataset.prepare: { runtime: media, targets: [cloud] }
+  dataset.export:  { runtime: media, targets: [cloud] }
+  dataset.health:  { runtime: media, targets: [cloud] }

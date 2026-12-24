@@ -6,15 +6,21 @@ list. The file is validated once; any mistake raises ``ValueError`` naming the e
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import yaml
 
+from cvf_core.domain.licences import check_vocabulary, merge_licence, parse_tier
+
+if TYPE_CHECKING:
+    from cvf_core.domain.training_contract import TrainingContract
+
 CATALOG_PATH = Path(__file__).with_name("catalog.yaml")
-_ID = __import__("re").compile(r"^[a-z0-9][a-z0-9_.+-]{0,63}$")
+_ID = re.compile(r"^[a-z0-9][a-z0-9_.+-]{0,63}$")
 
 
 @dataclass(frozen=True)
@@ -32,9 +38,26 @@ class TrackingModel:
 
 
 @dataclass(frozen=True)
+class ModelWeights:
+    """A base-weights file a worker fetches and verifies (https only, pinned SHA-256)."""
+
+    file: str
+    url: str
+    sha256: str
+
+
+@dataclass(frozen=True)
 class TrainingModel:
     id: str
     name: str
+    # The training family (see training_contract.yaml) that trains this base model.
+    family: str = "ultralytics.detect"
+    # Required for every model of a family whose contract entry says 'weights: catalog'.
+    weights: ModelWeights | None = None
+    # 'licensed' hides the model until the account is entitled; 'free' (the default) needs nothing.
+    tier: str | None = None
+    # The licence keys (camelCase, as in the contract) that differ from the family's; checked when merged.
+    licence: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -49,6 +72,9 @@ class Catalog:
     def tracking_model(self, model_id: str | None) -> TrackingModel:
         """The named model, or the default for a missing or unknown id (legacy jobs)."""
         return next((m for m in self.tracking_models if m.id == model_id), self.default_tracking_model)
+
+    def training_model(self, model_id: str | None) -> TrainingModel | None:
+        return next((m for m in self.training_models if m.id == model_id), None)
 
     @property
     def training_model_ids(self) -> tuple[str, ...]:
@@ -83,14 +109,42 @@ def _url(entry: dict[str, Any]) -> str:
 
 def _sha256(entry: dict[str, Any]) -> str:
     digest = str(entry.get("sha256") or "").lower()
-    if digest and not __import__("re").fullmatch(r"[0-9a-f]{64}", digest):
+    if digest and not re.fullmatch(r"[0-9a-f]{64}", digest):
         raise ValueError(f"catalog.yaml: model {entry['id']!r}: 'sha256' must be 64 hex characters")
     if entry.get("url") and not digest:
         raise ValueError(f"catalog.yaml: model {entry['id']!r}: a 'url' needs its 'sha256'")
     return digest
 
 
-def parse_catalog(text: str) -> Catalog:
+def _weights(entry: dict[str, Any]) -> ModelWeights | None:
+    raw = entry.get("weights")
+    if raw is None:
+        return None
+    where = f"catalog.yaml: training model {entry['id']!r}: 'weights'"
+    if not isinstance(raw, dict) or set(raw) != {"file", "url", "sha256"}:
+        raise ValueError(f"{where} must hold exactly 'file', 'url' and 'sha256'")
+    name = raw["file"]
+    if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.+-]{0,127}", name):
+        raise ValueError(f"{where}: 'file' must be a plain file name")
+    if not isinstance(raw["url"], str) or not raw["url"]:
+        raise ValueError(f"{where}: 'url' is required")
+    pinned = {"id": entry["id"], "url": raw["url"], "sha256": raw["sha256"]}
+    if not pinned["sha256"]:
+        raise ValueError(f"{where}: 'sha256' is required")
+    return ModelWeights(name, _url(pinned), _sha256(pinned))
+
+
+def _licence_override(entry: dict[str, Any]) -> dict[str, Any] | None:
+    raw = entry.get("licence")
+    if raw is None:
+        return None
+    if not isinstance(raw, dict) or not raw:
+        raise ValueError(f"catalog.yaml: training model {entry['id']!r}: 'licence' must be a mapping of the keys to change")
+    return raw
+
+
+def parse_catalog(text: str, contract: TrainingContract | None = None) -> Catalog:
+    """The catalogue in ``text``, checked against ``contract`` (the shipped one when not given)."""
     data = yaml.safe_load(text)
     if not isinstance(data, dict) or data.get("version") != 1:
         raise ValueError("catalog.yaml: expected a mapping with 'version: 1'")
@@ -105,9 +159,33 @@ def parse_catalog(text: str) -> Catalog:
     if sum(1 for m in tracking if m.default) != 1:
         raise ValueError("catalog.yaml: exactly one tracking model must have 'default: true'")
     training = tuple(
-        TrainingModel(id=e["id"], name=e["name"])
+        TrainingModel(
+            id=e["id"], name=e["name"], family=e.get("family") or "ultralytics.detect", weights=_weights(e),
+            tier=(parse_tier(e["tier"], f"catalog.yaml: training model {e['id']!r}") if e.get("tier") is not None else None),
+            licence=_licence_override(e),
+        )
         for e in _entries(data.get("training_models"), "training_models", ("id", "name"))
     )
+    if contract is None:
+        from cvf_core.domain.training_contract import load_training_contract
+
+        contract = load_training_contract()
+    families = {f.id: f for f in contract.families}
+    for model in training:
+        family = families.get(model.family)
+        if family is None:
+            raise ValueError(f"catalog.yaml: training model {model.id!r}: unknown family {model.family!r}")
+        if family.weights == "catalog" and model.weights is None:
+            raise ValueError(
+                f"catalog.yaml: training model {model.id!r}: family {family.id!r} takes 'weights: catalog', "
+                "so the model needs 'weights' with a file, an https url and a sha256"
+            )
+        if model.licence:
+            where = f"catalog.yaml: training model {model.id!r}"
+            check_vocabulary(
+                merge_licence(family.licence, model.licence, where),
+                {o.id for o in contract.obligations}, {h.id for h in contract.hosted_use}, where,
+            )
     return Catalog(tracking_models=tracking, training_models=training)
 
 

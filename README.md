@@ -1,9 +1,9 @@
 # occiptera-cv-core
 
-The code the CV Foundry API and its workers share. Install it from a release tag:
+The code the OccipLab API and its workers share. Install it from a release tag:
 
 ```
-pip install "occiptera-cv-core @ git+https://github.com/OccipTera/occiptera-cv-core.git@v0.1.0"
+pip install "occiptera-cv-core @ git+https://github.com/OccipTera/occiptera-cv-core.git@v0.8.0"
 ```
 
 | Package | What it holds |
@@ -11,11 +11,34 @@ pip install "occiptera-cv-core @ git+https://github.com/OccipTera/occiptera-cv-c
 | `cvf_core.settings` | Storage connections, tunables, the worker's settings |
 | `cvf_core.blob` | Blob client, key layout, local staging |
 | `cvf_core.queue` | Queue messages and the Azure Storage Queue adapter |
-| `cvf_core.domain` | Models, quality check, overrides, training preparation, dataset versions, catalogue |
+| `cvf_core.domain` | Models, quality check, overrides, training preparation, dataset versions, catalogue, frame table, media contracts, the model package (`model_package.py`: `model.json` schema, its untrusted reader, package file rules, checksums); the training families in `training_contract.yaml` (`ultralytics.detect`, `ultralytics.segment`, and `rfdetr.detect` with its four Apache-2.0 base models and pinned weights in `catalog.yaml`; refresh the pins with `scripts/pin_rfdetr_weights.py`) |
 | `cvf_core.worker` | The queue loop, runner, events, liveness, environment helpers, job I/O |
 | `cvf_core.auth` | Token claims, ownership, the auth pipeline |
 | `cvf_core.logging` | Log events, sanitising, metrics |
 | `cvf_core.testing` | Fakes for tests in every repository (never imported by production code) |
+
+## Where settings come from
+Each service commits one defaults file next to its package, `appsettings.json`, with one section, `settings`: the service's values,
+keyed by environment variable name. The service's package calls `cvf_core.settings.register_service(path, label)` on import, where
+`label` names its keys in the App Configuration store (`api`, `media-worker`, ...); `CVF_SETTINGS_FILE` names a different file. The
+loaders read the process environment, which `cvf_core.settings.source` merges once per process from
+three layers; later layers win, and the code defaults in the loaders sit below all of them:
+
+1. **The defaults file** — its `settings` section; a null skips the key, a bool becomes `true`/`false`, a list is comma-joined.
+2. **Azure App Configuration** — when an endpoint is set: the keys without a label (shared), then the keys labelled with the
+   service's label, which win; secrets are Key Vault references, resolved at load time.
+3. **The process environment** — it always wins; an empty value counts as unset, so a file or store value still applies.
+
+The merged values are written into the environment only where it is unset, and `CVF_SETTINGS_LOADED=1` is set when a file or a
+store was used; a process that starts with it set loads nothing. The bootstrap variables (`CVF_SETTINGS_FILE`,
+`CVF_SETTINGS_LOADED`, `APP_CONFIG_ENDPOINT`, `APP_CONFIG_LABEL`, `APP_CONFIG_CACHE_SECONDS`, `AZURE_TENANT_ID`,
+`AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`) come from the environment only, never from the file or the store: `APP_CONFIG_ENDPOINT` names the store (unset means no store),
+`APP_CONFIG_LABEL` overrides the service's label and `APP_CONFIG_CACHE_SECONDS` its cache time.
+The fetched store values (without resolved secrets) are kept in a local cache file for 600 seconds by default; `APP_CONFIG_CACHE_SECONDS=0` turns that off. A key that looks like
+a secret may only come from Key Vault or the environment, never from the file or a plain store value, except Azurite's public
+development connection string; an empty store value is allowed and clears a default of the file (an emulator connection string). A worker in `WORKER_MODE=assigned` reads no file and no store. `python -m cvf_core.settings.show
+[--file PATH] [--endpoint URL] [--label NAME] [--reveal]` prints the summary line and every key with its origin and value,
+secrets masked unless `--reveal`.
 
 ## Develop
 ```

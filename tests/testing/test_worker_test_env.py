@@ -1,4 +1,4 @@
-"""The worker test environment and dataset builder (plan 22 phase 1d)."""
+"""The worker test environment and dataset builder."""
 
 import json
 
@@ -39,11 +39,11 @@ def test_make_dataset_publishes_the_draft_and_freezes_version_one(env):
     } <= names
     manifest = json.loads(
         env.blob_client.download_bytes(
-            env.settings.blob.dataset_version_container, "job-1/dsv_test00000001/manifest.json"
+            env.settings.blob.dataset_version_container, "job-1/dsv_000000000001/manifest.json"
         )
     )
     assert manifest["jobId"] == "job-1"
-    assert manifest["versionId"] == "dsv_test00000001"
+    assert manifest["versionId"] == "dsv_000000000001"
     assert manifest["number"] == 1
     assert manifest["frameCount"] == 2
     assert manifest["split"] == {"seed": 42, "valShare": 0.2, "train": 1, "val": 1}

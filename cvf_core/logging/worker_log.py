@@ -13,8 +13,8 @@ this module provides:
 2. :class:`WorkerEventMapper` — the curation layer that turns raw worker
    subprocess output (tqdm bars, ``Video:``/``Frame N:``/``Completed x/y``
    lines, warnings, errors) into stable catalogue events. This is the
-   former API-side ``_LogCurator`` moved verbatim into the common client
-   (plan §3.6): the worker knows its own output, so the mapping lives with
+   former API-side ``_LogCurator`` moved verbatim into the common client:
+   the worker knows its own output, so the mapping lives with
    the worker, and the API no longer reverse-engineers it.
 
 The mapper is stateful per job (progress totals, FPS estimate, throttle
@@ -66,7 +66,7 @@ class MappedEvent:
 
 
 class WorkerEventMapper:
-    """Turns raw worker log lines into catalogue events (plan §3.6/§4).
+    """Turns raw worker log lines into catalogue events.
 
     Progress discipline (unchanged from the API curator that this
     replaces): per-frame lines update state but emit nothing; a progress
@@ -89,6 +89,8 @@ class WorkerEventMapper:
         self._tqdm_label: str | None = None
         self._last_emit_time = 0.0
         self._last_emitted_percent = -1.0
+        self._started_at = time.monotonic()
+        self._last_bucket = 0
 
     # -- state updates ------------------------------------------------------
 
@@ -147,12 +149,16 @@ class WorkerEventMapper:
             cur = int(tqdm_match.group("cur"))
             tot = int(tqdm_match.group("tot"))
             if pct >= 99.5 or cur >= tot:
+                if self.total_frames:
+                    # A chunk bar finishing is not the whole video finishing; the Video: total stays.
+                    self._tqdm_label = label
+                    return []
                 self._update_progress(tot, tot)
                 return [
                     MappedEvent(
                         Level.INFO,
                         "tracking.progress",
-                        f"{label} complete.",
+                        "Tracking pass complete.",
                         self._progress_metadata(),
                     )
                 ]
@@ -200,12 +206,13 @@ class WorkerEventMapper:
             ]
 
         if _RE_ERROR.match(line):
-            return [MappedEvent(Level.ERROR, "tracking.failed", line, {})]
+            # The raw line (an exception, a path) stays in the container's own log; users get a category.
+            return [MappedEvent(Level.ERROR, "tracking.failed", "Tracking failed.", {"error_category": "unknown"})]
         if _RE_WARNING.match(line) or level == "warning":
-            return [MappedEvent(Level.WARNING, "tracking.frame_skipped", line, {})]
+            return [MappedEvent(Level.WARNING, "tracking.frame_skipped", "Some frames were skipped.", {})]
 
         if line.startswith("Worker process starting"):
-            return [MappedEvent(Level.INFO, "tracking.started", "Worker process starting.", {})]
+            return [MappedEvent(Level.INFO, "tracking.started", "Tracking started.", {})]
         exited = _RE_WORKER_EXITED.match(line)
         if exited:
             code = int(exited.group(1))
@@ -215,40 +222,37 @@ class WorkerEventMapper:
                 MappedEvent(
                     Level.ERROR,
                     "tracking.failed",
-                    f"Worker process exited with code {code}.",
+                    "Tracking failed.",
                     {"exit_code": code, "error_category": "worker_crash"},
                 )
             ]
         if line.startswith("Tracking job stopped by user.") or (
             line.startswith("Job") and "interrupted by signal" in line
         ):
-            return [MappedEvent(Level.WARNING, "job.stopped", line, {})]
+            return [MappedEvent(Level.WARNING, "job.stopped", "The job was stopped.", {})]
         if line.startswith("Job abandoned") or line.startswith("Tracking service error"):
-            lvl = Level.WARNING if line.startswith("Job abandoned") else Level.ERROR
-            return [MappedEvent(lvl, "job.failed", line, {})]
+            if line.startswith("Job abandoned"):
+                return [MappedEvent(Level.WARNING, "job.failed", "The job was interrupted.", {"error_category": "unknown"})]
+            return [MappedEvent(Level.ERROR, "job.failed", "The job could not be completed.", {"error_category": "unknown"})]
 
-        if line.startswith("Objects:"):
-            return [MappedEvent(Level.INFO, "worker.output", line, {})]
-        if line.startswith("Device:") or line.startswith("GPU:"):
-            return [MappedEvent(Level.INFO, "tracking.model_loaded", line, {})]
+        # Object lists, hardware names, output locations and tool chatter are for the operator, not the user.
+        if line.startswith(("Objects:", "Device:", "GPU:", "Starting tracking in chunks")):
+            return []
         if line.startswith("Loading SAM2"):
-            return [MappedEvent(Level.INFO, "tracking.model_loaded", "Loading SAM2 model…", {})]
+            return []  # one "model ready" line per attempt: the "loaded" line gives it
         if line.startswith("SAM2 video predictor loaded"):
             return [
                 MappedEvent(
                     Level.INFO, "tracking.model_loaded", "Model ready — starting object tracking.", {}
                 )
             ]
-        if line.startswith("Starting tracking in chunks"):
-            return [MappedEvent(Level.INFO, "worker.output", line, {})]
         if line.startswith("Generating annotations"):
-            return [MappedEvent(Level.INFO, "worker.output", "Generating annotations…", {})]
-        if line.startswith(("Dataset:", "YOLO labels:", "Annotations:", "Total annotations:")):
-            if line.startswith("Total annotations:"):
-                return [
-                    MappedEvent(Level.INFO, "tracking.completed", line, {"annotation_count": _trailing_int(line)})
-                ]
-            return [MappedEvent(Level.INFO, "tracking.completed", line, {})]
+            return [MappedEvent(Level.INFO, "tracking.annotating", "Generating annotations…", {})]
+        if line.startswith("Total annotations:"):
+            count = _trailing_int(line)
+            return [MappedEvent(Level.INFO, "tracking.completed", f"Tracking finished: {count} annotations.", {"annotation_count": count})]
+        if line.startswith(("Dataset:", "YOLO labels:", "Annotations:")):
+            return []  # output locations
 
         return []
 
@@ -260,7 +264,13 @@ class WorkerEventMapper:
         meta: dict[str, Any] = {
             "percent": round(self.percent, 2),
             "current_frame": self.current_frame,
+            "elapsed_seconds": round(time.monotonic() - self._started_at),
         }
+        bucket = int(self.percent // 10)
+        if bucket > self._last_bucket:
+            # One line in the terminal per 10% step; the ticks in between only move the progress bar.
+            self._last_bucket = bucket
+            meta["milestone"] = True
         if self.total_frames is not None:
             meta["total_frames"] = self.total_frames
         if (

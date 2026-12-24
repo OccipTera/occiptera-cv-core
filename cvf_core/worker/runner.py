@@ -1,12 +1,16 @@
-"""Queue-driven worker runtime (plan 03 §4.5).
+"""Queue-driven worker runtime.
 
 One loop for every job kind: receive a message, claim the run through the
 worker API, run the handler while a heartbeat thread keeps the queue message
 and the run lease alive, then report the outcome. Handlers know nothing about
 queues or leases; they get a :class:`RunContext`.
 
+The run lease the API holds is the one that counts. The queue message is housekeeping: an extend, delete or poison move
+that fails is logged and the work goes on; the message ends by itself when its time-to-live runs out.
+
 ``WORKER_MODE=single`` handles one message and returns (ACA Job);
-``loop`` polls with backoff (local compose / user machines).
+``loop`` polls with backoff (local compose); ``assigned`` runs the one attempt a connector already claimed for it on a
+user's machine (:meth:`Runner.run_assigned`): no queue, a run token instead of a shared secret.
 """
 
 from __future__ import annotations
@@ -22,6 +26,9 @@ from cvf_core.queue.job_queue import JobQueue, ReceivedMessage
 from cvf_core.queue.messages import JobKind
 from cvf_core.worker.events import EventBuffer
 from cvf_core.worker.liveness import touch
+
+# Process exit codes of an assigned run (the connector only logs them; the server already knows the outcome).
+EXIT_COMPLETED, EXIT_FAILED, EXIT_CANCELLED, EXIT_LEASE_LOST = 0, 1, 2, 3
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +54,8 @@ class ApiConflict(Exception):
 
 
 class WorkerApi(Protocol):
+    def get_request(self, job_id: str, attempt_id: str) -> dict[str, Any]: ...
+
     def claim(self, job_id: str, attempt_id: str, worker_id: str, dequeue_count: int) -> dict[str, Any]: ...
 
     def heartbeat(self, job_id: str, attempt_id: str, worker_id: str, **progress: Any) -> dict[str, Any]: ...
@@ -64,12 +73,24 @@ class HttpWorkerApi:
 
     def __init__(
         self, base_url: str, secret: str = "", timeout: float = 30.0, client=None,
-        token_provider: Callable[[], str] | None = None,
+        token_provider: Callable[[], str] | None = None, token_holder: Any = None,
     ) -> None:
         import httpx
 
+        # With a holder (assigned mode) the bearer is the run token, read afresh for every request, and every
+        # heartbeat answer's new token replaces it.
+        self._holder = token_holder
         if client is not None:
             self._client = client
+        elif token_holder is not None:
+            holder = token_holder
+
+            class _RunToken(httpx.Auth):
+                def auth_flow(self, request):
+                    request.headers["Authorization"] = f"Bearer {holder.get()}"
+                    yield request
+
+            self._client = httpx.Client(base_url=base_url.rstrip("/"), timeout=timeout, auth=_RunToken())
         elif token_provider is not None:
             class _FreshToken(httpx.Auth):
                 """Asks for the token on every request; the credential caches it and renews it before it expires."""
@@ -91,6 +112,14 @@ class HttpWorkerApi:
         res.raise_for_status()
         return res.json()
 
+    def get_request(self, job_id, attempt_id):
+        """The request document and the lease timings of a run the server already claimed for this worker."""
+        res = self._client.get(f"/internal/v1/worker/jobs/{job_id}/attempts/{attempt_id}/request")
+        if res.status_code == 409:
+            raise ApiConflict(res.json().get("detail", ""))
+        res.raise_for_status()
+        return res.json()
+
     def claim(self, job_id, attempt_id, worker_id, dequeue_count):
         return self._post(job_id, attempt_id, "claim", {"workerId": worker_id, "dequeueCount": dequeue_count})
 
@@ -101,7 +130,11 @@ class HttpWorkerApi:
                           ("details", "details")):
             if progress.get(key) not in (None, ""):
                 body[wire] = progress[key]
-        return self._post(job_id, attempt_id, "heartbeat", body)
+        answer = self._post(job_id, attempt_id, "heartbeat", body)
+        fresh = answer.get("runToken")
+        if self._holder is not None and fresh:
+            self._holder.set(fresh)
+        return answer
 
     def complete(self, job_id, attempt_id, worker_id, result):
         return self._post(job_id, attempt_id, "complete", {"workerId": worker_id, "result": result})
@@ -173,7 +206,7 @@ class RunnerConfig:
 
 
 class Runner:
-    def __init__(self, queue: JobQueue, api: WorkerApi, handlers: dict[JobKind, Handler],
+    def __init__(self, queue: JobQueue | None, api: WorkerApi, handlers: dict[JobKind, Handler],
                  queues: list[str], config: RunnerConfig | None = None) -> None:
         self._queue = queue
         self._api = api
@@ -197,8 +230,23 @@ class Runner:
                 self._stop.wait(delay)
                 delay = min(delay * 2, self.config.poll_max_seconds)
 
+    def run_assigned(self, job_id: str, attempt_id: str, kind: JobKind) -> int:
+        """Run the one attempt a connector claimed for this process, then return the process exit code.
+
+        There is no queue message to claim, extend, delete or poison (``queue`` is ``None`` in this mode): the server
+        already holds the lease for this worker, so the request document is fetched without claiming, and from the
+        first heartbeat on the path is the one a queued message takes.
+        """
+        try:
+            claimed = self._api.get_request(job_id, attempt_id)
+        except ApiConflict:
+            logger.warning("The run %s/%s is no longer assigned to this worker", job_id, attempt_id)
+            return EXIT_LEASE_LOST
+        return self._execute(job_id, attempt_id, kind, claimed["request"], None)
+
     def run_once(self) -> bool:
         """Process at most one message. ``True`` when one was handled."""
+        assert self._queue is not None, "run_once needs a queue"
         for name in self._queues:
             received = self._queue.receive(name, self.config.lease_seconds)
             if received is not None:
@@ -211,6 +259,7 @@ class Runner:
     def _handle(self, received: ReceivedMessage) -> None:
         msg = received.message
         worker_id = self.config.worker_id
+        assert self._queue is not None
 
         if received.dequeue_count > self.config.max_dequeue:
             self._poison(received)
@@ -221,27 +270,34 @@ class Runner:
         except ApiConflict:
             # Already finished, cancelled or owned by someone else: this
             # delivery is redundant.
-            self._queue.delete(received)
+            self._delete(received)
             return
         except Exception:
             logger.exception("Claim failed for %s/%s; leaving the message to reappear", msg.job_id, msg.attempt_id)
             return
+        self._execute(msg.job_id, msg.attempt_id, msg.kind, claimed["request"], received)
 
-        handler = self._handlers.get(msg.kind)
+    def _execute(
+        self, job_id: str, attempt_id: str, kind: JobKind, request: dict[str, Any], received: ReceivedMessage | None,
+    ) -> int:
+        """From the first heartbeat to the reported outcome, for a claimed run. ``received`` is the queue message
+        behind it, or ``None`` for an assigned run. Returns the exit code of an assigned run."""
+        worker_id = self.config.worker_id
+        handler = self._handlers.get(kind)
         cancel = threading.Event()
-        ctx = RunContext(msg.job_id, msg.attempt_id, msg.kind, claimed["request"], cancel)
-        buffer = EventBuffer(lambda batch: self._api.events(msg.job_id, msg.attempt_id, worker_id, batch))
+        ctx = RunContext(job_id, attempt_id, kind, request, cancel)
+        buffer = EventBuffer(lambda batch: self._api.events(job_id, attempt_id, worker_id, batch))
         ctx._emit = buffer.emit
         lease_lost = threading.Event()
         stop_beat = threading.Event()
         try:
             # First heartbeat right away: STARTING -> RUNNING, and an early
             # look at a cancel requested while the run was waiting.
-            view = self._api.heartbeat(msg.job_id, msg.attempt_id, worker_id)
+            view = self._api.heartbeat(job_id, attempt_id, worker_id)
             if view.get("cancelRequested"):
                 cancel.set()
         except Exception:
-            logger.warning("Initial heartbeat failed for %s/%s", msg.job_id, msg.attempt_id, exc_info=True)
+            logger.warning("Initial heartbeat failed for %s/%s", job_id, attempt_id, exc_info=True)
         beat = threading.Thread(
             target=self._heartbeat_loop, args=(received, ctx, cancel, lease_lost, stop_beat), daemon=True
         )
@@ -256,7 +312,7 @@ class Runner:
         except NonRetryable as exc:
             outcome = ("fail", None, exc.safe_message, False, False)
         except Exception:
-            logger.exception("Handler crashed for %s/%s", msg.job_id, msg.attempt_id)
+            logger.exception("Handler crashed for %s/%s", job_id, attempt_id)
             outcome = ("fail", None, "The job failed unexpectedly.", True, False)
         finally:
             stop_beat.set()
@@ -264,29 +320,42 @@ class Runner:
             buffer.close()
 
         if lease_lost.is_set():
-            logger.warning("Lease lost for %s/%s; discarding the outcome", msg.job_id, msg.attempt_id)
-            return  # another worker owns the run now; do not touch the message
-        self._report(received, worker_id, outcome)
+            logger.warning("Lease lost for %s/%s; discarding the outcome", job_id, attempt_id)
+            return EXIT_LEASE_LOST  # another worker owns the run now; do not touch the message
+        self._report(job_id, attempt_id, received, worker_id, outcome)
+        if outcome[0] == "complete":
+            return EXIT_COMPLETED
+        return EXIT_CANCELLED if outcome[4] else EXIT_FAILED
 
-    def _report(self, received: ReceivedMessage, worker_id: str, outcome: tuple) -> None:
-        msg = received.message
+    def _report(self, job_id: str, attempt_id: str, received: ReceivedMessage | None, worker_id: str,
+                outcome: tuple) -> None:
         kind, result, message, retryable, cancelled = outcome
         try:
             if kind == "complete":
-                self._api.complete(msg.job_id, msg.attempt_id, worker_id, result)
-                self._queue.delete(received)
+                self._api.complete(job_id, attempt_id, worker_id, result)
+                self._delete(received)
             elif retryable:
                 # Leave the message: it reappears after the visibility timeout
-                # and the next claim counts as another attempt.
-                self._api.fail(msg.job_id, msg.attempt_id, worker_id, safe_message=message, retryable=True)
+                # and the next claim counts as another attempt. (An assigned run goes back in its pool's line.)
+                self._api.fail(job_id, attempt_id, worker_id, safe_message=message, retryable=True)
             else:
-                self._api.fail(msg.job_id, msg.attempt_id, worker_id, safe_message=message,
+                self._api.fail(job_id, attempt_id, worker_id, safe_message=message,
                                retryable=False, cancelled=cancelled)
-                self._queue.delete(received)
+                self._delete(received)
         except ApiConflict:
-            logger.warning("Outcome for %s/%s was rejected (state changed)", msg.job_id, msg.attempt_id)
+            logger.warning("Outcome for %s/%s was rejected (state changed)", job_id, attempt_id)
         except Exception:
-            logger.exception("Could not report the outcome for %s/%s", msg.job_id, msg.attempt_id)
+            logger.exception("Could not report the outcome for %s/%s", job_id, attempt_id)
+
+    def _delete(self, received: ReceivedMessage | None) -> None:
+        """Remove the message. A failure is logged: a later delivery is answered 409 at claim, or the message expires."""
+        if received is None or self._queue is None:
+            return
+        try:
+            self._queue.delete(received)
+        except Exception:
+            logger.warning("Could not delete the queue message for %s/%s",
+                           received.message.job_id, received.message.attempt_id, exc_info=True)
 
     def _poison(self, received: ReceivedMessage) -> None:
         msg = received.message
@@ -296,16 +365,34 @@ class Runner:
                            safe_message="The job failed after repeated attempts.", retryable=False)
         except Exception:
             logger.warning("Could not mark %s/%s failed before moving it to poison", msg.job_id, msg.attempt_id)
-        self._queue.move_to_poison(received)
+        try:
+            self._queue.move_to_poison(received)
+        except Exception:
+            logger.warning("Could not move the message for %s/%s to the poison queue",
+                           msg.job_id, msg.attempt_id, exc_info=True)
 
     def _heartbeat_loop(self, received, ctx, cancel, lease_lost, stop) -> None:
-        msg = received.message
+        job_id, attempt_id = ctx.job_id, ctx.attempt_id
         last_success = time.monotonic()
+        extend_warned = False
         while not stop.wait(self.config.heartbeat_seconds):
             touch()
             try:
-                self._queue.extend(received, self.config.lease_seconds)
-                view = self._api.heartbeat(msg.job_id, msg.attempt_id, self.config.worker_id, **ctx.snapshot())
+                if received is not None and self._queue is not None:
+                    try:
+                        self._queue.extend(received, self.config.lease_seconds)
+                    except LookupError:
+                        raise
+                    except Exception as exc:
+                        # Refused, or the message is gone or about to expire. The API heartbeat below still decides
+                        # whether the lease is held. This repeats on every beat, so only the first one is a warning.
+                        if extend_warned:
+                            logger.debug("Could not extend the queue message for %s/%s: %s", job_id, attempt_id, exc)
+                        else:
+                            extend_warned = True
+                            logger.warning("Could not extend the queue message for %s/%s; carrying on with the "
+                                           "API heartbeat", job_id, attempt_id, exc_info=True)
+                view = self._api.heartbeat(job_id, attempt_id, self.config.worker_id, **ctx.snapshot())
                 last_success = time.monotonic()
                 if view.get("cancelRequested"):
                     cancel.set()
@@ -324,15 +411,16 @@ class Runner:
                 if time.monotonic() - last_success > self.config.lease_seconds:
                     logger.warning(
                         "Heartbeat has failed past the lease window for %s/%s; treating lease as lost",
-                        msg.job_id, msg.attempt_id,
+                        job_id, attempt_id,
                     )
                     lease_lost.set()
                     cancel.set()
                     return
-                logger.warning("Heartbeat failed for %s/%s; will retry", msg.job_id, msg.attempt_id, exc_info=True)
+                logger.warning("Heartbeat failed for %s/%s; will retry", job_id, attempt_id, exc_info=True)
 
 
 __all__ = [
     "Runner", "RunnerConfig", "RunContext", "Handler", "WorkerApi", "HttpWorkerApi",
     "Cancelled", "NonRetryable", "ApiConflict",
+    "EXIT_COMPLETED", "EXIT_FAILED", "EXIT_CANCELLED", "EXIT_LEASE_LOST",
 ]

@@ -30,17 +30,61 @@ tracking_models:
     sha256: 7402e0d864fa82708a20fbd15bc84245c2f26dff0eb43a4b5b93452deb34be69
     config: configs/sam2.1/sam2.1_hiera_t.yaml
 
-# YOLO base models available for fine-tuning in the training worker image.
+# YOLO base models available for fine-tuning in the training worker image. A model of a family that takes
+# 'weights: catalog' also carries weights: {file, url, sha256} (https url, pinned digest).
 training_models:
   - id: yolo26n
     name: yolo26n
+    family: ultralytics.detect
   - id: yolo26s
     name: yolo26s
+    family: ultralytics.detect
   - id: yolo26m
     name: yolo26m
+    family: ultralytics.detect
   - id: yolov8n
     name: yolov8n
+    family: ultralytics.detect
   - id: yolov8s
     name: yolov8s
+    family: ultralytics.detect
   - id: yolov8m
     name: yolov8m
+    family: ultralytics.detect
+  - id: yolo26n-seg
+    name: yolo26n-seg
+    family: ultralytics.segment
+  - id: yolo26s-seg
+    name: yolo26s-seg
+    family: ultralytics.segment
+  - id: yolo26m-seg
+    name: yolo26m-seg
+    family: ultralytics.segment
+  - id: rfdetr-nano
+    name: RF-DETR Nano
+    family: rfdetr.detect
+    weights:
+      file: rf-detr-nano.pth
+      url: https://repo.roboflow.com/rfdetr/nano_coco/checkpoint_best_regular.pth
+      sha256: d8d6b9ee57d4d0ed2b1f305163624712a0532cb7bce0c747317984fc5457440d
+  - id: rfdetr-small
+    name: RF-DETR Small
+    family: rfdetr.detect
+    weights:
+      file: rf-detr-small.pth
+      url: https://repo.roboflow.com/rfdetr/small_coco/checkpoint_best_regular.pth
+      sha256: d81979a9213a2109345158ce9232668df4c1ae52e9b8db3f2ec0a8cbad959b33
+  - id: rfdetr-medium
+    name: RF-DETR Medium
+    family: rfdetr.detect
+    weights:
+      file: rf-detr-medium.pth
+      url: https://repo.roboflow.com/rfdetr/medium_coco/checkpoint_best_regular.pth
+      sha256: 749ff6071828aaffac63e204c4f4135ed3d6cdae4d702e086c360edc3b5768c8
+  - id: rfdetr-large
+    name: RF-DETR Large
+    family: rfdetr.detect
+    weights:
+      file: rf-detr-large-2026.pth
+      url: https://repo.roboflow.com/rfdetr/rf-detr-large-2026.pth
+      sha256: 0f4e20e19a99c0f8a62b5685f57f6c8b5c371c59081feda6752a0561a79ccf38
