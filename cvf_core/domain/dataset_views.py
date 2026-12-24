@@ -45,7 +45,7 @@ from cvf_core.domain.dataset_layouts import (
     _split_frames,
     export_coco,
 )
-from cvf_core.domain.mask_polygons import polygon_iou, trace_mask
+from cvf_core.domain.mask_polygons import MaskTrace, polygon_iou, trace_mask
 from cvf_core.domain.training_images import ensure_train_val_split, materialize_training_images
 from cvf_core.domain.training_prep import class_id_remap, copy_version_labels, write_training_data_yaml
 
@@ -218,9 +218,9 @@ def _polygon_frame_worker(args: tuple) -> tuple:
 
     ``args`` is ``(version_dir, frame, width, height, remap, object_class)``. Returns the plain data
     ``(frame, kept, reason, lines, ious, parts_dropped, multi_part)``: ``lines`` are the label file's
-    rows, ``ious`` the ``polygon_iou`` of every kept mask, and the two counts the masks that became
-    label rows lost at least one speck (``parts_dropped``) and had more than one kept part
-    (``multi_part``), so no mask ever crosses the process boundary.
+    rows and ``ious`` the ``polygon_iou`` of every kept mask. ``parts_dropped`` and ``multi_part`` count
+    the masks behind those rows that lost at least one speck and that have more than one kept part.
+    No mask ever crosses the process boundary.
     """
     version_dir, frame, width, height, remap, object_class = args
     rows = _label_rows(version_dir, frame)
@@ -231,8 +231,7 @@ def _polygon_frame_worker(args: tuple) -> tuple:
 
     # Trace every mask of the frame; an untraceable mask leaves the frame out.
     masks_by_class: dict[int, list[tuple[int, np.ndarray, list[tuple[float, float]]]]] = {}
-    parts_dropped = 0
-    multi_part = 0
+    traces: dict[int, MaskTrace] = {}
     for object_id in sorted(mask_paths):
         raw_class = object_class.get(object_id)
         if raw_class is None:
@@ -243,10 +242,7 @@ def _polygon_frame_worker(args: tuple) -> tuple:
         trace = trace_mask(mask, width, height)
         if trace is None:
             return (frame, False, "unusable-mask", [], [], 0, 0)
-        if trace.parts_total > trace.parts_kept:
-            parts_dropped += 1
-        if trace.parts_kept >= 2:
-            multi_part += 1
+        traces[object_id] = trace
         masks_by_class.setdefault(remap.get(raw_class, raw_class), []).append((object_id, mask, trace.polygon))
 
     rows_by_class: dict[int, list[tuple[float, float, float, float]]] = {}
@@ -271,6 +267,10 @@ def _polygon_frame_worker(args: tuple) -> tuple:
     ious = [iou for _, _, _, iou in kept]
     if any(iou < _MIN_POLYGON_IOU for iou in ious):
         return (frame, False, "unusable-mask", [], [], 0, 0)
+    # Counted from the masks that became rows: a mask of a class the frame does not label adds nothing.
+    row_traces = [traces[object_id] for object_id, *_ in kept]
+    parts_dropped = sum(trace.parts_total > trace.parts_kept for trace in row_traces)
+    multi_part = sum(trace.parts_kept >= 2 for trace in row_traces)
     return (frame, True, None, lines, ious, parts_dropped, multi_part)
 
 

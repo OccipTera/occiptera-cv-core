@@ -470,6 +470,23 @@ def test_a_speckled_mask_in_a_left_out_frame_counts_nothing(tmp_path):
     assert summary.parts_dropped == 0 and summary.multi_part == 0
 
 
+def test_a_mask_without_a_label_row_adds_nothing_to_the_counts(tmp_path):
+    # Object 2's class has no row in the frame, so its mask gives no outline and is not counted.
+    speckled_two_part = _box_mask(10, 10, 30, 30)
+    speckled_two_part[10:30, 60:80] = 255
+    speckled_two_part[40:42, 20:22] = 255
+    version = _make_version(
+        tmp_path,
+        objects={1: 3, 2: 7},
+        rows={0: [(3, 10, 10, 30, 30)]},
+        masks={0: {1: _box_mask(10, 10, 30, 30), 2: speckled_two_part}},
+        split={"train": [0], "val": []},
+    )
+    summary = build_view("yolo-polygons", version, tmp_path / "view")
+    assert summary.instances == 1
+    assert summary.parts_dropped == 0 and summary.multi_part == 0
+
+
 def test_the_summary_counts_default_to_zero():
     summary = ViewSummary(1, 1, None, None, {})
     assert summary.parts_dropped == 0
