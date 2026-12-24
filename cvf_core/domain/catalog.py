@@ -21,6 +21,9 @@ if TYPE_CHECKING:
 
 CATALOG_PATH = Path(__file__).with_name("catalog.yaml")
 _ID = re.compile(r"^[a-z0-9][a-z0-9_.+-]{0,63}$")
+# A timm model is fetched from the Hugging Face Hub at one pinned commit (never a branch such as main) as safetensors.
+TIMM_FAMILY = "timm.classify"
+TIMM_WEIGHTS_URL = re.compile(r"^https://huggingface\.co/timm/[\w.\-]+/resolve/[0-9a-f]{40}/model\.safetensors$", re.ASCII)
 
 
 @dataclass(frozen=True)
@@ -143,6 +146,17 @@ def _licence_override(entry: dict[str, Any]) -> dict[str, Any] | None:
     return raw
 
 
+def _check_timm_weights(model: TrainingModel) -> None:
+    where = f"catalog.yaml: training model {model.id!r}"
+    assert model.weights is not None  # a 'weights: catalog' family always has them (checked just before)
+    if not model.weights.file.endswith(".safetensors"):
+        raise ValueError(f"{where}: a timm model's weights 'file' must end in .safetensors")
+    if not TIMM_WEIGHTS_URL.fullmatch(model.weights.url):
+        raise ValueError(
+            f"{where}: a timm model's weights 'url' must be https://huggingface.co/timm/<name>/resolve/<40-hex commit>/model.safetensors"
+        )
+
+
 def parse_catalog(text: str, contract: TrainingContract | None = None) -> Catalog:
     """The catalogue in ``text``, checked against ``contract`` (the shipped one when not given)."""
     data = yaml.safe_load(text)
@@ -180,6 +194,8 @@ def parse_catalog(text: str, contract: TrainingContract | None = None) -> Catalo
                 f"catalog.yaml: training model {model.id!r}: family {family.id!r} takes 'weights: catalog', "
                 "so the model needs 'weights' with a file, an https url and a sha256"
             )
+        if family.id == TIMM_FAMILY:
+            _check_timm_weights(model)
         if model.licence:
             where = f"catalog.yaml: training model {model.id!r}"
             check_vocabulary(

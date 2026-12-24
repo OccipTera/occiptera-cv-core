@@ -267,8 +267,13 @@ def test_a_licensed_family_makes_every_model_of_it_licensed(monkeypatch):
 
 def test_the_shipped_catalogue_has_no_overrides_and_effective_licence_is_the_familys(contract):
     data = yaml.safe_load(CATALOG_PATH.read_text(encoding="utf-8"))
-    assert len(data["training_models"]) == 16
-    assert not any("licence" in m or "tier" in m for m in data["training_models"])
+    assert len(data["training_models"]) == 22
+    # Only the timm models override the licence (each names its Hub card); none changes the tier.
+    assert {m["id"] for m in data["training_models"] if "licence" in m} == {
+        "timm-efficientnet-b0", "timm-convnext-tiny", "timm-vit-small",
+    }
+    assert not any("tier" in m for m in data["training_models"])
+    assert effective_licence("yolo26s-cls") == contract.family("ultralytics.classify").licence
     assert effective_licence("yolo26n") == contract.family(DETECT).licence
     assert effective_licence("yolo26n-seg") == contract.family(SEGMENT).licence
     assert effective_licence("yolo26n-obb") == contract.family("ultralytics.obb").licence
@@ -292,7 +297,7 @@ def test_licence_files_hold_the_record_and_the_text_for_every_current_model():
 
     for model_id in load_catalog().training_model_ids:
         files = licence_files(model_id, "run-1")
-        text, digest = ("Apache-2.0.txt", APACHE_SHA256) if model_id.startswith("rfdetr-") else ("AGPL-3.0-only.txt", AGPL_SHA256)
+        text, digest = ("Apache-2.0.txt", APACHE_SHA256) if model_id.startswith(("rfdetr-", "timm-")) else ("AGPL-3.0-only.txt", AGPL_SHA256)
         assert sorted(files) == sorted([text, "licence.json"]), model_id
         assert hashlib.sha256(files[text]).hexdigest() == digest
         record = json.loads(files["licence.json"])
