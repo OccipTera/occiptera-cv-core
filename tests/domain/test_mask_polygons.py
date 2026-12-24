@@ -426,3 +426,49 @@ def test_oriented_box_stays_within_the_view_time_budget():
     for _ in range(5):
         mask_to_oriented_box(mask, 1920, 1080)
     assert (time.perf_counter() - start) / 5 < 0.1
+
+
+def _comb(size: int, tooth_step: int = 4) -> np.ndarray:
+    """A comb: a spine along the top and a tooth every ``tooth_step`` columns, all one connected part."""
+    mask = np.zeros((size, size), np.uint8)
+    mask[: max(8, size // 100), :] = 255
+    mask[:, ::tooth_step] = 255
+    mask[:, 1::tooth_step] = 255
+    return mask
+
+
+def test_oriented_box_of_a_small_comb_equals_the_box_of_all_its_pixel_edges():
+    import cv2
+
+    mask = _comb(160)
+    box = mask_to_oriented_box(mask, 160, 160)
+    reference = cv2.boxPoints(cv2.minAreaRect(_pixel_edge_points(mask)))
+    produced = np.array(box.corners) * 160
+    assert _box_area(box.corners, 160, 160) == pytest.approx(cv2.contourArea(reference), rel=1e-4)
+    for corner in reference:
+        assert np.min(np.hypot(*(produced - corner).T)) < 0.01
+    assert box.fill == pytest.approx(np.count_nonzero(mask) / cv2.contourArea(reference), rel=1e-4)
+
+
+def test_oriented_box_of_a_large_comb_is_fast_and_light():
+    import tracemalloc
+
+    mask = _comb(4096)
+    tracemalloc.start()
+    start = time.perf_counter()
+    box = mask_to_oriented_box(mask, 4096, 4096)
+    elapsed = time.perf_counter() - start
+    _, peak = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+    assert box is not None and len(box.corners) == 4
+    assert elapsed < 2.0
+    assert peak < 300 * 1024 * 1024
+
+
+def test_oriented_box_fill_counts_only_the_kept_parts():
+    mask = np.zeros((60, 100), np.uint8)
+    mask[10:30, 10:50] = 255  # 800 px, the kept part
+    mask[50:52, 90:92] = 255  # a 4 px speck, dropped
+    box = mask_to_oriented_box(mask, 100, 60)
+    assert (box.parts_total, box.parts_kept) == (2, 1)
+    assert box.fill == pytest.approx(1.0) and box.upright_fill == pytest.approx(1.0)

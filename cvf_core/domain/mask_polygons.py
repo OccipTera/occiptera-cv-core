@@ -47,8 +47,8 @@ def _has_too_many_parts(binary: np.ndarray) -> bool:
     return count - 1 > _MAX_TOTAL_PARTS  # label 0 is the background
 
 
-def _kept_parts(binary: np.ndarray) -> tuple[list[np.ndarray], int]:
-    """The contours whose area passes the minimum-area filter, and the total number of contours found.
+def _split_parts(binary: np.ndarray) -> tuple[list[np.ndarray], list[np.ndarray]]:
+    """The contours that pass the minimum-area filter and those that do not.
 
     ``binary`` is the mask as 0/255 uint8. Parts below ``max(_MIN_PART_AREA_PX,
     _MIN_PART_AREA_FRACTION * largest)`` are dropped.
@@ -57,11 +57,18 @@ def _kept_parts(binary: np.ndarray) -> tuple[list[np.ndarray], int]:
 
     contours, _ = cv2.findContours(binary, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
     if not contours:
-        return [], 0
+        return [], []
     areas = [cv2.contourArea(contour) for contour in contours]
     minimum_area = max(_MIN_PART_AREA_PX, _MIN_PART_AREA_FRACTION * max(areas))
     kept = [contour for contour, area in zip(contours, areas) if area >= minimum_area]
-    return kept, len(contours)
+    dropped = [contour for contour, area in zip(contours, areas) if area < minimum_area]
+    return kept, dropped
+
+
+def _kept_parts(binary: np.ndarray) -> tuple[list[np.ndarray], int]:
+    """The contours whose area passes the minimum-area filter, and the total number of contours found."""
+    kept, dropped = _split_parts(binary)
+    return kept, len(kept) + len(dropped)
 
 
 def _join_parts(kept: list[np.ndarray]) -> list[tuple[float, float]]:
@@ -142,8 +149,9 @@ def trace_mask(mask: np.ndarray, width: int, height: int) -> MaskTrace | None:
 class OrientedBox:
     """A mask's rotated box: four normalised corners plus how well it fits the mask.
 
-    ``corners`` are x/y in 0..1, rounded to 6 decimals, in ``cv2.boxPoints`` order (the walk is
-    clockwise on screen). ``fill`` is the mask area over the box's area and ``upright_fill`` the mask
+    ``corners`` are x/y in 0..1, rounded to 6 decimals, walked once round the rectangle in a fixed
+    sense (clockwise on screen). The first corner is the one at the lowest coordinates along and across
+    the candidate's own axes, so it is not necessarily the one ``cv2.boxPoints`` starts at. ``fill`` is the mask area over the box's area and ``upright_fill`` the mask
     area over the upright bounding box's area. ``parts_total`` and ``parts_kept`` are the mask's part
     counts, as in :class:`MaskTrace`.
     """
@@ -159,13 +167,14 @@ class OrientedBox:
 _FRAME_EPSILON = 1e-6
 
 
-def _best_rectangle(hull: np.ndarray, width: int, height: int) -> tuple[np.ndarray, float] | None:
+def _best_rectangle(hull: np.ndarray, width: int, height: int) -> tuple[np.ndarray, float]:
     """The smallest rectangle around ``hull`` whose four corners lie inside ``[0,width]x[0,height]``.
 
     ``hull`` is ``(n, 2)`` in pixel-edge coordinates. Candidates are the upright rectangle and the one
     aligned with each hull edge; the minimum-area rectangle around a convex shape always has a side on
-    a hull edge, so this is ``cv2.minAreaRect`` when that rectangle is already in the frame, and the
-    best in-frame one otherwise. The upright rectangle always qualifies. Returns ``(corners (4, 2),
+    a hull edge, so the result is ``cv2.minAreaRect``'s rectangle when that one is already in the frame,
+    and otherwise the smallest of the hull-edge-aligned (or upright) candidates that is. The upright
+    rectangle always qualifies, so a rectangle is always found. Returns ``(corners (4, 2),
     area)``.
     """
     edges = np.roll(hull, -1, axis=0) - hull
@@ -214,11 +223,15 @@ def mask_to_oriented_box(mask: np.ndarray, width: int, height: int) -> OrientedB
     binary = (np.asarray(mask) > 0).astype(np.uint8) * 255
     if _has_too_many_parts(binary):
         return None
-    kept, total = _kept_parts(binary)
+    kept, dropped = _split_parts(binary)
+    total = len(kept) + len(dropped)
     if not kept or len(kept) > _MAX_KEPT_PARTS:
         return None
 
-    pixels = np.vstack([contour.reshape(-1, 2) for contour in kept]).astype(np.float32)
+    # Hull each part first (integer points), so only a part's hull vertices are expanded to pixel squares:
+    # the hull of the squares of a set equals the hull of the squares of its hull, and a comb-shaped mask
+    # with a million boundary pixels costs a few hundred points instead of millions.
+    pixels = np.vstack([cv2.convexHull(contour).reshape(-1, 2) for contour in kept]).astype(np.float32)
     square = np.array([[0, 0], [1, 0], [0, 1], [1, 1]], dtype=np.float32)
     points = (pixels[:, None, :] + square[None, :, :]).reshape(-1, 2)
     hull = cv2.convexHull(points).reshape(-1, 2).astype(float)
@@ -231,7 +244,13 @@ def mask_to_oriented_box(mask: np.ndarray, width: int, height: int) -> OrientedB
     if min(side_a, side_b) < 1.0 - 1e-6:
         return None
 
+    # Only the kept parts count towards the fill, like the box itself (specks are ignored).
+    # The dropped parts are small by definition, so they are the cheap ones to fill and subtract.
     mask_area = float(np.count_nonzero(binary))
+    if dropped:
+        dropped_region = np.zeros_like(binary)
+        cv2.drawContours(dropped_region, dropped, -1, 255, cv2.FILLED)
+        mask_area -= float(np.count_nonzero(dropped_region & binary))
     upright_area = float((hull[:, 0].max() - hull[:, 0].min()) * (hull[:, 1].max() - hull[:, 1].min()))
     normalised = np.clip(corners / np.array([width, height], dtype=float), 0.0, 1.0)
     return OrientedBox(
