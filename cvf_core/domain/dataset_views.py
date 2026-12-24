@@ -44,6 +44,7 @@ from typing import Any
 
 import numpy as np
 
+from cvf_core.domain.class_labels import safe_class_label
 from cvf_core.domain.dataset_layouts import (
     SPLITS,
     _frame_size,
@@ -96,6 +97,11 @@ _PAD_COLOR = 114
 _MAX_CLASSIFICATION_CLASSES = 100
 _MAX_CLASSIFICATION_MASKS = 60_000
 _MAX_CLASSIFICATION_OBJECTS = 1_500
+# Label rows read from one frame; the rest are counted as left out (no object), so a tampered file cannot grow a frame without bound.
+_MAX_ROWS_PER_FRAME = 1_500
+# The largest crop side a plan may ask for, and how far outside the frame its corner may lie.
+_MAX_PLAN_SIDE = 16_384
+_MAX_PLAN_OFFSET = 1_000_000
 
 # The per-object picture cap is ``min(_MAX_PICTURES_PER_OBJECT, max(_MIN_PICTURES_PER_OBJECT, _PICTURE_BUDGET // objects))``.
 _MAX_PICTURES_PER_OBJECT = 300
@@ -602,7 +608,7 @@ def _build_classification_view(version_dir: Path, data_dir: Path) -> ViewSummary
         encoding="utf-8",
     )
     names = dataset_class_names(version_dir)
-    (data_dir / "classes.json").write_text(json.dumps([names[raw] for raw in sorted(names)]) + "\n", encoding="utf-8")
+    (data_dir / "classes.json").write_text(json.dumps([safe_class_label(names[raw]) for raw in sorted(names)]) + "\n", encoding="utf-8")
 
     per_class: list[dict[str, int]] = []
     for class_id in sorted(objects_by_class):
@@ -616,7 +622,7 @@ def _build_classification_view(version_dir: Path, data_dir: Path) -> ViewSummary
         })
 
     details = {
-        "padding": 0.1,
+        "padding": round((_CROP_SIDE_FACTOR - 1) / 2, 4),
         "shape": "square",
         "minSide": _MIN_CROP_SIDE,
         "maxPerObject": cap,
@@ -646,10 +652,11 @@ def _classification_frame_worker(args: tuple) -> tuple:
     process boundary.
     """
     version_dir, frame, width, height, remap, object_class = args
-    rows = _label_rows(version_dir, frame)
+    all_rows = _label_rows(version_dir, frame)
+    rows = all_rows[:_MAX_ROWS_PER_FRAME]
     mask_paths = _mask_paths(version_dir, frame)
 
-    skipped = {"tooSmall": 0, "degenerate": 0, "noObject": 0}
+    skipped = {"tooSmall": 0, "degenerate": 0, "noObject": len(all_rows) - len(rows)}
     pictures: list[tuple[int, int, float, float, float, float]] = []
 
     rows_by_class: dict[int, list[tuple[int, float, float, float, float]]] = {}
@@ -815,16 +822,58 @@ def _cut_crop(frame: np.ndarray, box: list[int]) -> np.ndarray:
 
     x, y, side = box
     frame_height, frame_width = frame.shape[:2]
-    canvas = np.full((side, side, 3), _PAD_COLOR, dtype=np.uint8)
+    # Only the output-sized canvas is allocated; the part of the frame the square covers is scaled into it.
+    out = min(side, _CROP_MAX_SIDE)
+    scale = out / side
+    canvas = np.full((out, out, 3), _PAD_COLOR, dtype=np.uint8)
     sx1 = max(0, x)
     sy1 = max(0, y)
     sx2 = min(frame_width, x + side)
     sy2 = min(frame_height, y + side)
     if sx2 > sx1 and sy2 > sy1:
-        canvas[sy1 - y : sy2 - y, sx1 - x : sx2 - x] = frame[sy1:sy2, sx1:sx2]
-    if side > _CROP_MAX_SIDE:
-        canvas = cv2.resize(canvas, (_CROP_MAX_SIDE, _CROP_MAX_SIDE), interpolation=cv2.INTER_AREA)
+        dx1, dy1 = round((sx1 - x) * scale), round((sy1 - y) * scale)
+        dx2, dy2 = min(out, round((sx2 - x) * scale)), min(out, round((sy2 - y) * scale))
+        region = frame[sy1:sy2, sx1:sx2]
+        if scale < 1 and dx2 > dx1 and dy2 > dy1:
+            region = cv2.resize(region, (dx2 - dx1, dy2 - dy1), interpolation=cv2.INTER_AREA)
+        if region.shape[0] == dy2 - dy1 and region.shape[1] == dx2 - dx1:
+            canvas[dy1:dy2, dx1:dx2] = region
     return canvas
+
+
+def _read_crop_plan(data_dir: Path) -> tuple[list[dict[str, Any]], list[str]]:
+    """``crops.json`` and ``classes.json`` read as untrusted: a plan that does not fit raises ``ValueError``.
+
+    Each entry needs a split of ``train`` or ``val``, whole-number ``frame``, ``classId`` (within the
+    classes) and ``objectId``, and a ``box`` of ``[x, y, side]`` whole numbers with a side from 1 to 16384.
+    """
+    try:
+        crops = json.loads((data_dir / "crops.json").read_text(encoding="utf-8"))
+        classes = json.loads((data_dir / "classes.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ValueError("The crop plan could not be read.") from exc
+    if not isinstance(classes, list) or not 1 <= len(classes) <= _MAX_CLASSIFICATION_CLASSES:
+        raise ValueError("The crop plan has an invalid class list.")
+    if not isinstance(crops, list):
+        raise ValueError("The crop plan is not a list.")
+
+    def whole(value: Any, low: int, high: int) -> bool:
+        return isinstance(value, int) and not isinstance(value, bool) and low <= value <= high
+
+    for entry in crops:
+        box = entry.get("box") if isinstance(entry, dict) else None
+        if (
+            not isinstance(box, list) or len(box) != 3
+            or entry.get("split") not in ("train", "val")
+            or not whole(entry.get("frame"), 0, 2 ** 31 - 1)
+            or not whole(entry.get("objectId"), 0, 2 ** 31 - 1)
+            or not whole(entry.get("classId"), 0, len(classes) - 1)
+            or not whole(box[0], -_MAX_PLAN_OFFSET, _MAX_PLAN_OFFSET)
+            or not whole(box[1], -_MAX_PLAN_OFFSET, _MAX_PLAN_OFFSET)
+            or not whole(box[2], 1, _MAX_PLAN_SIDE)
+        ):
+            raise ValueError("The crop plan has an invalid entry.")
+    return crops, classes
 
 
 def _materialize_classification_images(
@@ -843,8 +892,7 @@ def _materialize_classification_images(
     """
     import cv2
 
-    crops = json.loads((data_dir / "crops.json").read_text(encoding="utf-8"))
-    classes = json.loads((data_dir / "classes.json").read_text(encoding="utf-8"))
+    crops, classes = _read_crop_plan(data_dir)
 
     for class_id in range(len(classes)):
         (data_dir / "train" / f"{class_id:03d}").mkdir(parents=True, exist_ok=True)
@@ -873,6 +921,8 @@ def _materialize_classification_images(
         while remaining:
             if check_cancel is not None:
                 check_cancel()
+            if time.monotonic() - started > deadline_seconds:
+                raise RuntimeError("The view took longer than its deadline to cut the pictures.")
             ok, frame = capture.read()
             if not ok:
                 break
@@ -895,8 +945,6 @@ def _materialize_classification_images(
                 frames_done += 1
                 if progress is not None:
                     progress(frames_done, len(by_frame))
-                if time.monotonic() - started > deadline_seconds:
-                    raise RuntimeError("The view took longer than its deadline to cut the pictures.")
             frame_index += 1
     finally:
         capture.release()

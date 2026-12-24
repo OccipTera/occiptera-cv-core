@@ -23,7 +23,7 @@ CATALOG_PATH = Path(__file__).with_name("catalog.yaml")
 _ID = re.compile(r"^[a-z0-9][a-z0-9_.+-]{0,63}$")
 # A timm model is fetched from the Hugging Face Hub at one pinned commit (never a branch such as main) as safetensors.
 TIMM_FAMILY = "timm.classify"
-TIMM_WEIGHTS_URL = re.compile(r"^https://huggingface\.co/timm/[\w.\-]+/resolve/[0-9a-f]{40}/model\.safetensors$", re.ASCII)
+TIMM_WEIGHTS_URL = re.compile(r"^https://huggingface\.co/timm/\w[\w.\-]*/resolve/[0-9a-f]{40}/model\.safetensors$", re.ASCII)
 
 
 @dataclass(frozen=True)
@@ -148,7 +148,8 @@ def _licence_override(entry: dict[str, Any]) -> dict[str, Any] | None:
 
 def _check_timm_weights(model: TrainingModel) -> None:
     where = f"catalog.yaml: training model {model.id!r}"
-    assert model.weights is not None  # a 'weights: catalog' family always has them (checked just before)
+    if model.weights is None:
+        raise ValueError(f"{where}: a timm model needs 'weights'")
     if not model.weights.file.endswith(".safetensors"):
         raise ValueError(f"{where}: a timm model's weights 'file' must end in .safetensors")
     if not TIMM_WEIGHTS_URL.fullmatch(model.weights.url):

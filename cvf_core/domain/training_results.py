@@ -117,7 +117,7 @@ def confusion_matrix_document(classes: list[str], matrix: list[list[int]]) -> di
     return {
         "type": CONFUSION_MATRIX,
         "version": DOCUMENT_VERSION,
-        "classes": list(classes),
+        "classes": [safe_class_label(c) for c in classes],
         "matrix": [list(row) for row in matrix],
     }
 
@@ -182,7 +182,7 @@ def _parse_masks(doc: dict[str, Any]) -> dict[str, Any] | None:
     classes, raw = doc.get("classes"), doc.get("items")
     if not isinstance(classes, list) or not 1 <= len(classes) <= MAX_CLASSES:
         return None
-    if any(not isinstance(n, str) or not 0 < len(n) <= MAX_CLASS_NAME for n in classes):
+    if any(not _clean_name(n) for n in classes):
         return None
     if not isinstance(raw, list) or not 1 <= len(raw) <= MAX_PREDICTIONS:
         return None
@@ -221,7 +221,7 @@ def sample_masks_document(classes: list[str], items: list[dict[str, Any]]) -> di
     ``{classId, confidence, box [x1, y1, x2, y2], polygon [[x, y], ...]}`` in 0..1 of the frame.
     Coordinates are rounded to 4 decimals. Anything the parser would refuse raises ValueError.
     """
-    doc = _parse_masks({"classes": classes, "items": items})
+    doc = _parse_masks({"classes": [safe_class_label(c) for c in classes], "items": items})
     if doc is None:
         raise ValueError(
             f"sample masks hold 1 to {MAX_CLASSES} class names, 1 to {MAX_PREDICTIONS} items with a unique index, "
@@ -253,10 +253,15 @@ def _whole(value: Any, low: int = 0, high: int = MAX_COUNT) -> int | None:
     return value
 
 
+def _clean_name(name: Any) -> bool:
+    """True for a class name that is already what ``safe_class_label`` would write (printable, 1 to 100 characters)."""
+    return isinstance(name, str) and 0 < len(name) <= MAX_CLASS_NAME and name == safe_class_label(name)
+
+
 def _class_names(classes: Any) -> list[str] | None:
     if not isinstance(classes, list) or not 1 <= len(classes) <= MAX_CLASSES:
         return None
-    if any(not isinstance(n, str) or not 0 < len(n) <= MAX_CLASS_NAME for n in classes):
+    if any(not _clean_name(n) for n in classes):
         return None
     return list(classes)
 
@@ -419,7 +424,7 @@ def _parse_matrix(doc: dict[str, Any]) -> dict[str, Any] | None:
     if size == 0 or size > MAX_MATRIX_SIZE or len(classes) != size:
         return None
     for name in classes:
-        if not isinstance(name, str) or not 0 < len(name) <= MAX_CLASS_NAME:
+        if not _clean_name(name):
             return None
     for row in matrix:
         if not isinstance(row, list) or len(row) != size:

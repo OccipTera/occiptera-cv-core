@@ -512,3 +512,29 @@ def test_sample_classes_hold_at_most_six_items():
 def test_the_new_documents_have_result_keys():
     assert training_results_key("run1", "crop-summary") == "run1/results/crop-summary.json"
     assert training_results_key("run1", "sample-classes") == "run1/results/sample-classes.json"
+
+
+# ---------------------------------------------------------------------------------------------
+# Class names must already be what safe_class_label writes
+# ---------------------------------------------------------------------------------------------
+
+UNSAFE_NAMES = ["car\u202e", "a\nb", "x" * 101, "a\x00b", "  padded ", "e\u0301"]
+
+
+def test_the_matrix_and_mask_builders_clean_class_names():
+    doc = confusion_matrix_document(["car\u202e", "a\nb", "x" * 101], [[1, 0, 0], [0, 1, 0], [0, 0, 1]])
+    assert doc["classes"] == ["car", "ab", "x" * 100]
+    assert parse_result_document(CONTRACT, "confusion-matrix", _raw(doc)) == doc
+    masks = sample_masks_document(["car\u202e"], [{"index": 1, "width": 10, "height": 10, "detections": []}])
+    assert masks["classes"] == ["car"]
+    assert parse_result_document(CONTRACT, "sample-masks", _raw(masks)) == masks
+
+
+@pytest.mark.parametrize("name", UNSAFE_NAMES)
+def test_the_parsers_refuse_names_that_are_not_clean(name):
+    matrix = {"type": "confusion-matrix", "version": 1, "classes": [name], "matrix": [[1]]}
+    masks = {"type": "sample-masks", "version": 1, "classes": [name], "items": [{"index": 1, "width": 10, "height": 10, "detections": []}]}
+    summary = {"type": "crop-summary", "version": 1, "classes": [name], **_crop(perClass=[], classesWithoutValidation=[])}
+    classes = {"type": "sample-classes", "version": 1, "classes": [name], "items": [_guess_item(top=[{"classId": 0, "confidence": 0.5}], trueClassId=0)]}
+    for kind, doc in (("confusion-matrix", matrix), ("sample-masks", masks), ("crop-summary", summary), ("sample-classes", classes)):
+        assert parse_result_document(CONTRACT, kind, _raw(doc)) is None, kind

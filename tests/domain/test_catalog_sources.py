@@ -150,3 +150,9 @@ def test_a_timm_url_that_is_not_a_pinned_hub_file_is_refused(url):
 def test_a_timm_weights_file_must_be_safetensors():
     with pytest.raises(ValueError, match=r"t1.*\.safetensors"):
         _timm_catalog(file="m.pth")
+
+
+@pytest.mark.parametrize("repo", [".hidden", "-x", "..", "a/b"])
+def test_a_timm_repository_name_must_start_with_a_word_character(repo):
+    with pytest.raises(ValueError, match="t1"):
+        _timm_catalog(f"https://huggingface.co/timm/{repo}/resolve/{COMMIT}/model.safetensors")

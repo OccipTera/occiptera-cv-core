@@ -458,3 +458,120 @@ def test_the_deadline_stops_a_cut(tmp_path, monkeypatch):
     monkeypatch.setattr(time, "monotonic", lambda: next(ticks))
     with pytest.raises(RuntimeError, match="deadline"):
         materialize_view_images("classification-folders", data_dir, video, deadline_seconds=0)
+
+# ---------------------------------------------------------------------------------------------
+# Fix round: class names, a tampered plan, the cut of a huge box, rows per frame.
+
+
+def _built_plan(tmp_path, frames=1, names=None):
+    objects = {1: 3, 2: 7, 3: 7}
+    rows = {frame: [(3, *BOX_A), (7, *BOX_B), (7, *BOX_C)] for frame in range(frames)}
+    masks = {frame: {1: _box_mask(*BOX_A), 2: _box_mask(*BOX_B), 3: _box_mask(*BOX_C)} for frame in range(frames)}
+    version = _make_version(
+        tmp_path, objects=objects, rows=rows, masks=masks, names=names,
+        split={"seed": 7, "valShare": 0.5, "train": [], "val": []},
+    )
+    data_dir = tmp_path / "view"
+    build_view("classification-folders", version, data_dir)
+    video = tmp_path / "source.mp4"
+    _write_video(video, frames, (W, H))
+    return data_dir, video
+
+
+def test_classes_json_holds_safe_labels(tmp_path):
+    data_dir, _video = _built_plan(tmp_path, names={3: "car\u202e\nx", 7: "b" * 150})
+    labels = json.loads((data_dir / "classes.json").read_text(encoding="utf-8"))
+    assert labels == ["carx", "b" * 100]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda e: e.update(split="test"),
+        lambda e: e.update(split="../val"),
+        lambda e: e.update(classId=99),
+        lambda e: e.update(classId=-1),
+        lambda e: e.update(classId=True),
+        lambda e: e.update(classId="0"),
+        lambda e: e.update(frame=-1),
+        lambda e: e.update(frame=1.5),
+        lambda e: e.update(objectId="1; rm"),
+        lambda e: e.update(box=[0, 0, 0]),
+        lambda e: e.update(box=[0, 0, 10 ** 9]),
+        lambda e: e.update(box=[0, 0]),
+        lambda e: e.update(box=[0, 0, 24.5]),
+        lambda e: e.update(box=[10 ** 9, 0, 24]),
+        lambda e: e.pop("box"),
+    ],
+)
+def test_a_tampered_crop_plan_is_refused_before_anything_is_cut(tmp_path, change):
+    data_dir, video = _built_plan(tmp_path)
+    crops = _crops(data_dir)
+    change(crops[0])
+    (data_dir / "crops.json").write_text(json.dumps(crops), encoding="utf-8")
+    with pytest.raises(ValueError, match="crop plan"):
+        materialize_view_images("classification-folders", data_dir, video)
+    assert not list(data_dir.rglob("*.jpg"))
+
+
+@pytest.mark.parametrize("text", ["not json", '{"a": 1}', '[1, 2]', "[null]"])
+def test_a_crop_plan_that_is_not_a_list_of_entries_is_refused(tmp_path, text):
+    data_dir, video = _built_plan(tmp_path)
+    (data_dir / "crops.json").write_text(text, encoding="utf-8")
+    with pytest.raises(ValueError, match="crop plan"):
+        materialize_view_images("classification-folders", data_dir, video)
+
+
+def test_a_bad_class_list_is_refused(tmp_path):
+    data_dir, video = _built_plan(tmp_path)
+    (data_dir / "classes.json").write_text(json.dumps([]), encoding="utf-8")
+    with pytest.raises(ValueError, match="crop plan"):
+        materialize_view_images("classification-folders", data_dir, video)
+
+
+def test_the_largest_allowed_side_is_cut_without_allocating_it(tmp_path, monkeypatch):
+    from cvf_core.domain import dataset_views
+
+    sizes: list[tuple] = []
+    real = np.full
+
+    def watch(shape, *args, **kwargs):
+        sizes.append(tuple(shape))
+        return real(shape, *args, **kwargs)
+
+    monkeypatch.setattr(dataset_views.np, "full", watch)
+    frame = np.zeros((50, 100, 3), dtype=np.uint8)
+    image = dataset_views._cut_crop(frame, [-8000, -8000, 16384])
+    assert image.shape == (512, 512, 3)
+    assert max(max(s) for s in sizes) <= 512
+    assert image[0, 0, 0] == 114
+
+
+def test_a_crop_beyond_the_frame_is_all_grey(tmp_path):
+    from cvf_core.domain.dataset_views import _cut_crop
+
+    frame = np.zeros((50, 100, 3), dtype=np.uint8)
+    assert np.all(_cut_crop(frame, [500, 500, 24]) == 114)
+
+
+def test_rows_beyond_the_per_frame_cap_are_counted_as_left_out(tmp_path, monkeypatch):
+    from cvf_core.domain import dataset_views
+
+    monkeypatch.setattr(dataset_views, "_MAX_ROWS_PER_FRAME", 3)
+    objects = {1: 3, 2: 7, 3: 7}
+    rows = {frame: [(3, *BOX_A), (7, *BOX_B), (7, *BOX_C), (7, *BOX_C)] for frame in range(4)}
+    masks = {frame: {1: _box_mask(*BOX_A), 2: _box_mask(*BOX_B), 3: _box_mask(*BOX_C)} for frame in range(4)}
+    version = _make_version(tmp_path, objects=objects, rows=rows, masks=masks, split={"seed": 7, "valShare": 0.5, "train": [], "val": []})
+    summary = build_view("classification-folders", version, tmp_path / "view")
+    assert summary.details["skipped"]["noObject"] == 4  # the fourth row of each of the four frames
+
+
+def test_the_recorded_padding_follows_the_side_factor(tmp_path):
+    from cvf_core.domain import dataset_views
+
+    objects = {1: 3, 2: 7, 3: 7}
+    rows = {0: [(3, *BOX_A), (7, *BOX_B), (7, *BOX_C)]}
+    masks = {0: {1: _box_mask(*BOX_A), 2: _box_mask(*BOX_B), 3: _box_mask(*BOX_C)}}
+    version = _make_version(tmp_path, objects=objects, rows=rows, masks=masks, split={"seed": 7, "valShare": 0.5, "train": [], "val": []})
+    summary = build_view("classification-folders", version, tmp_path / "view")
+    assert summary.details["padding"] == round((dataset_views._CROP_SIDE_FACTOR - 1) / 2, 4)
