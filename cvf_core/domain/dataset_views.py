@@ -1,7 +1,10 @@
 """Training dataset views: one published version folder turned into a training layout.
 
 A view is what a trainer consumes: ``yolo-boxes`` is the flat YOLO label layout (the version's final
-labels with contiguous class ids, plus ``data.yaml``), ``coco-boxes`` is the COCO instance layout
+labels with contiguous class ids, plus ``data.yaml``), ``yolo-obb`` is the oriented-box layout (one row per kept mask,
+``<class> x1 y1 x2 y2 x3 y3 x4 y4``, the corners from :func:`cvf_core.domain.mask_polygons.mask_to_oriented_box`,
+with the same cross-checks but no polygon IoU; the summary's ``mean_fill`` and ``mean_upright_fill`` say how snugly the rotated and the
+upright boxes hug the masks), ``coco-boxes`` is the COCO instance layout
 (``annotations/instances_{split}.json``), and ``yolo-polygons`` is the YOLO segmentation layout: one
 row per kept mask, ``<contiguous class id> x1 y1 x2 y2 ...`` with the polygon points from
 :func:`cvf_core.domain.mask_polygons.trace_mask`.
@@ -45,11 +48,11 @@ from cvf_core.domain.dataset_layouts import (
     _split_frames,
     export_coco,
 )
-from cvf_core.domain.mask_polygons import MaskTrace, polygon_iou, trace_mask
+from cvf_core.domain.mask_polygons import mask_to_oriented_box, polygon_iou, trace_mask
 from cvf_core.domain.training_images import ensure_train_val_split, materialize_training_images
 from cvf_core.domain.training_prep import class_id_remap, copy_version_labels, write_training_data_yaml
 
-LAYOUTS = ("yolo-boxes", "yolo-polygons", "coco-boxes")
+LAYOUTS = ("yolo-boxes", "yolo-polygons", "yolo-obb", "coco-boxes")
 
 # Above this many masks in total, the per-frame polygon work runs in a process pool.
 _POOL_THRESHOLD_MASKS = 500
@@ -71,12 +74,13 @@ _MIN_POLYGON_IOU = 0.85
 _NEEDS = {
     "yolo-boxes": frozenset({"labels"}),
     "yolo-polygons": frozenset({"labels", "masks"}),
+    "yolo-obb": frozenset({"labels", "masks"}),
     "coco-boxes": frozenset({"labels"}),
 }
 
 
 def layout_needs(layout: str) -> frozenset[str]:
-    """The parts of a version folder a layout consumes: ``labels``, and ``masks`` for the polygons."""
+    """The parts of a version folder a layout consumes: ``labels``, and ``masks`` for the polygons and oriented boxes."""
     try:
         return _NEEDS[layout]
     except KeyError:
@@ -95,6 +99,9 @@ class ViewSummary:
     left_out: dict[str, int]
     parts_dropped: int = 0
     multi_part: int = 0
+    # yolo-obb only: the mean fill of the rotated boxes and of the upright boxes around the same masks.
+    mean_fill: float | None = None
+    mean_upright_fill: float | None = None
 
 
 def build_view(layout: str, version_dir: Path, data_dir: Path) -> ViewSummary:
@@ -110,7 +117,9 @@ def build_view(layout: str, version_dir: Path, data_dir: Path) -> ViewSummary:
     if layout == "yolo-boxes":
         return _build_yolo_boxes(version_dir, data_dir)
     if layout == "yolo-polygons":
-        return _build_yolo_polygons(version_dir, data_dir)
+        return _build_mask_view(version_dir, data_dir, "polygon")
+    if layout == "yolo-obb":
+        return _build_mask_view(version_dir, data_dir, "obb")
     return _build_coco_boxes(version_dir, data_dir)
 
 
@@ -136,13 +145,14 @@ def _build_coco_boxes(version_dir: Path, data_dir: Path) -> ViewSummary:
     )
 
 
-def _build_yolo_polygons(version_dir: Path, data_dir: Path) -> ViewSummary:
+def _build_mask_view(version_dir: Path, data_dir: Path, shape: str) -> ViewSummary:
+    layout = "yolo-polygons" if shape == "polygon" else "yolo-obb"
     width, height = _frame_size(version_dir)
     if width <= 0 or height <= 0:
-        raise ValueError("The yolo-polygons view needs the frame size, but manifest.json has no frame width and height.")
+        raise ValueError(f"The {layout} view needs the frame size, but manifest.json has no frame width and height.")
     if width > _MAX_FRAME_DIMENSION or height > _MAX_FRAME_DIMENSION:
         raise ValueError(
-            f"The yolo-polygons view refuses a frame larger than {_MAX_FRAME_DIMENSION} pixels per side, "
+            f"The {layout} view refuses a frame larger than {_MAX_FRAME_DIMENSION} pixels per side, "
             f"but manifest.json says {width}x{height}."
         )
     remap = class_id_remap(version_dir)
@@ -151,24 +161,28 @@ def _build_yolo_polygons(version_dir: Path, data_dir: Path) -> ViewSummary:
 
     total_masks = sum(len(_mask_paths(version_dir, frame)) for frame in frames)
     if total_masks > _POOL_THRESHOLD_MASKS:
-        args = [(version_dir, frame, width, height, remap, object_class) for frame in frames]
+        args = [(version_dir, frame, width, height, remap, object_class, shape) for frame in frames]
         with ProcessPoolExecutor(max_workers=min(os.cpu_count() or 1, 8)) as pool:
             results = list(pool.map(_polygon_frame_worker, args))
     else:
-        results = [_polygon_frame_worker((version_dir, frame, width, height, remap, object_class)) for frame in frames]
+        results = [_polygon_frame_worker((version_dir, frame, width, height, remap, object_class, shape)) for frame in frames]
 
     label_files = 0
     instances = 0
     ious: list[float] = []
+    fills: list[float] = []
+    upright_fills: list[float] = []
     left_out: dict[str, int] = {}
     parts_dropped = 0
     multi_part = 0
     (data_dir / "labels").mkdir(parents=True, exist_ok=True)
-    for frame, kept, reason, lines, frame_ious, frame_parts_dropped, frame_multi_part in results:
+    for frame, kept, reason, lines, frame_ious, frame_parts_dropped, frame_multi_part, frame_fits in results:
         if kept:
             label_files += 1
-            instances += len(frame_ious)
+            instances += len(lines)
             ious.extend(frame_ious)
+            fills.extend(fit[0] for fit in frame_fits)
+            upright_fills.extend(fit[1] for fit in frame_fits)
             parts_dropped += frame_parts_dropped
             multi_part += frame_multi_part
             target = data_dir / "labels" / f"{frame:06d}.txt"
@@ -177,11 +191,11 @@ def _build_yolo_polygons(version_dir: Path, data_dir: Path) -> ViewSummary:
             left_out[reason] = left_out.get(reason, 0) + 1
 
     if label_files == 0:
-        raise ValueError(f"No frame was kept in the yolo-polygons view; left out: {left_out}.")
+        raise ValueError(f"No frame was kept in the {layout} view; left out: {left_out}.")
     kept_frames = {frame for frame, kept, *_ in results if kept}
     val_frames = _split_frames(version_dir)["val"]
     if val_frames and not kept_frames.intersection(val_frames):
-        raise ValueError(f"Every validation frame was left out of the yolo-polygons view; left out: {left_out}.")
+        raise ValueError(f"Every validation frame was left out of the {layout} view; left out: {left_out}.")
 
     split_file = version_dir / "split.json"
     if split_file.is_file():
@@ -196,6 +210,8 @@ def _build_yolo_polygons(version_dir: Path, data_dir: Path) -> ViewSummary:
         left_out=left_out,
         parts_dropped=parts_dropped,
         multi_part=multi_part,
+        mean_fill=(sum(fills) / len(fills)) if fills else None,
+        mean_upright_fill=(sum(upright_fills) / len(upright_fills)) if upright_fills else None,
     )
 
 
@@ -221,76 +237,94 @@ def _load_mask(path: Path, width: int, height: int) -> np.ndarray | None:
 
 
 def _polygon_frame_worker(args: tuple) -> tuple:
-    """Build one frame's polygon label rows; module-level so a process pool can run it.
+    """Build one frame's label rows from its masks; module-level so a process pool can run it.
 
-    ``args`` is ``(version_dir, frame, width, height, remap, object_class)``. Returns the plain data
-    ``(frame, kept, reason, lines, ious, parts_dropped, multi_part)``: ``lines`` are the label file's
-    rows and ``ious`` the ``polygon_iou`` of every kept mask. ``parts_dropped`` and ``multi_part`` count
+    ``args`` is ``(version_dir, frame, width, height, remap, object_class, shape)`` where ``shape`` is
+    ``polygon`` (one traced polygon per mask, checked against its mask by IoU) or ``obb`` (one rotated
+    box per mask: nine numbers per row, no IoU check). Returns the plain data
+    ``(frame, kept, reason, lines, ious, parts_dropped, multi_part, fits)``: ``lines`` are the label
+    file's rows, ``ious`` the ``polygon_iou`` of every kept mask (polygon only) and ``fits`` the
+    ``(fill, upright_fill)`` of every kept box (obb only). ``parts_dropped`` and ``multi_part`` count
     the masks behind those rows that lost at least one speck and that have more than one kept part.
     No mask ever crosses the process boundary.
     """
-    version_dir, frame, width, height, remap, object_class = args
+    version_dir, frame, width, height, remap, object_class, shape = args
     rows = _label_rows(version_dir, frame)
     mask_paths = _mask_paths(version_dir, frame)
 
+    def left_out(reason: str) -> tuple:
+        return (frame, False, reason, [], [], 0, 0, [])
+
     if not rows and not mask_paths:
-        return (frame, True, None, [], [], 0, 0)
+        return (frame, True, None, [], [], 0, 0, [])
 
     # Trace every mask of the frame; an untraceable mask leaves the frame out.
-    masks_by_class: dict[int, list[tuple[int, np.ndarray, list[tuple[float, float]]]]] = {}
-    traces: dict[int, MaskTrace] = {}
+    masks_by_class: dict[int, list[tuple[int, np.ndarray, object]]] = {}
+    parts: dict[int, tuple[int, int]] = {}  # object id -> (parts_total, parts_kept)
     for object_id in sorted(mask_paths):
         raw_class = object_class.get(object_id)
         if raw_class is None:
             continue
         mask = _load_mask(mask_paths[object_id], width, height)
         if mask is None:
-            return (frame, False, "unusable-mask", [], [], 0, 0)
-        trace = trace_mask(mask, width, height)
-        if trace is None:
-            return (frame, False, "unusable-mask", [], [], 0, 0)
-        traces[object_id] = trace
-        masks_by_class.setdefault(remap.get(raw_class, raw_class), []).append((object_id, mask, trace.polygon))
+            return left_out("unusable-mask")
+        if shape == "obb":
+            outline = mask_to_oriented_box(mask, width, height)
+        else:
+            outline = trace_mask(mask, width, height)
+        if outline is None:
+            return left_out("unusable-mask")
+        parts[object_id] = (outline.parts_total, outline.parts_kept)
+        masks_by_class.setdefault(remap.get(raw_class, raw_class), []).append((object_id, mask, outline))
 
     rows_by_class: dict[int, list[tuple[float, float, float, float]]] = {}
     for raw_class, cx, cy, w, h in rows:
         rows_by_class.setdefault(remap.get(raw_class, raw_class), []).append((cx, cy, w, h))
 
-    kept: list[tuple[int, int, list[tuple[float, float]], float]] = []
+    kept: list[tuple[int, int, object, np.ndarray]] = []
     for class_id in sorted(rows_by_class):
         class_rows = rows_by_class[class_id]
         class_masks = masks_by_class.get(class_id, [])
         if not class_masks:
-            return (frame, False, "box-without-outline", [], [], 0, 0)
+            return left_out("box-without-outline")
         if len(class_masks) != len(class_rows):
-            return (frame, False, "missing-mask", [], [], 0, 0)
+            return left_out("missing-mask")
         matched = _greedy_match(class_rows, class_masks)
         if matched is None:
-            return (frame, False, "box-without-outline", [], [], 0, 0)
-        kept.extend((object_id, class_id, polygon, polygon_iou(polygon, mask)) for object_id, mask, polygon in matched)
+            return left_out("box-without-outline")
+        kept.extend((object_id, class_id, outline, mask) for object_id, mask, outline in matched)
 
     kept.sort(key=lambda item: item[0])  # object_id order, like the version's own label files
-    lines = [f"{class_id} " + " ".join(f"{x:.6f} {y:.6f}" for x, y in polygon) for _, class_id, polygon, _ in kept]
-    ious = [iou for _, _, _, iou in kept]
+    ious: list[float] = []
+    fits: list[tuple[float, float]] = []
+    lines = []
+    for _, class_id, outline, mask in kept:
+        if shape == "obb":
+            points = outline.corners
+            fits.append((outline.fill, outline.upright_fill))
+        else:
+            points = outline.polygon
+            ious.append(polygon_iou(points, mask))
+        lines.append(f"{class_id} " + " ".join(f"{x:.6f} {y:.6f}" for x, y in points))
     if any(iou < _MIN_POLYGON_IOU for iou in ious):
-        return (frame, False, "unusable-mask", [], [], 0, 0)
+        return left_out("unusable-mask")
     # Counted from the masks that became rows: a mask of a class the frame does not label adds nothing.
-    row_traces = [traces[object_id] for object_id, *_ in kept]
-    parts_dropped = sum(trace.parts_total > trace.parts_kept for trace in row_traces)
-    multi_part = sum(trace.parts_kept >= 2 for trace in row_traces)
-    return (frame, True, None, lines, ious, parts_dropped, multi_part)
+    row_parts = [parts[object_id] for object_id, *_ in kept]
+    parts_dropped = sum(total > kept_count for total, kept_count in row_parts)
+    multi_part = sum(kept_count >= 2 for _, kept_count in row_parts)
+    return (frame, True, None, lines, ious, parts_dropped, multi_part, fits)
 
 
 def _greedy_match(
     class_rows: list[tuple[float, float, float, float]],
-    class_masks: list[tuple[int, np.ndarray, list[tuple[float, float]]]],
-) -> list[tuple[int, np.ndarray, list[tuple[float, float]]]] | None:
+    class_masks: list[tuple[int, np.ndarray, object]],
+) -> list[tuple[int, np.ndarray, object]] | None:
     """Match each label row to a distinct mask by box IoU, greedily (highest IoU first).
 
-    Returns the matched ``(object_id, mask, polygon)`` per row in object_id order, or ``None`` when a
+    Returns the matched ``(object_id, mask, outline)`` per row in object_id order, or ``None`` when a
     row cannot reach the IoU threshold against any unmatched mask.
     """
-    boxes = [_mask_box(mask) for _object_id, mask, _polygon in class_masks]
+    boxes = [_mask_box(mask) for _object_id, mask, _outline in class_masks]
     candidates = sorted(
         ((_box_iou(row, box), row_index, mask_index)
          for row_index, row in enumerate(class_rows)

@@ -65,8 +65,8 @@ def test_document_sizes():
     detect = CONTRACT.metric_ids_for("ultralytics.detect")
     assert len(_raw(_series(1000, detect))) < 200_000
     assert len(_raw(_series(80, detect))) < 15_000
-    # Segmentation records six more numbers an epoch; a full series is still far below the 2 MB limit.
-    assert len(_raw(_series(1000))) < 350_000
+    # Segmentation and oriented boxes add eight more numbers an epoch; a full series is still far below the 2 MB limit.
+    assert len(_raw(_series(1000))) < 400_000
 
 
 def test_series_roundtrip_and_limit():
@@ -231,7 +231,7 @@ def test_prediction_key():
 
 def test_catalog_models_have_families():
     catalog = load_catalog()
-    assert {m.family for m in catalog.training_models} == {"ultralytics.detect", "ultralytics.segment", "rfdetr.detect"}
+    assert {m.family for m in catalog.training_models} == {"ultralytics.detect", "ultralytics.segment", "ultralytics.obb", "rfdetr.detect"}
     assert catalog.training_model("yolov8n").id == "yolov8n"
     assert catalog.training_model("nope") is None
     assert catalog.training_model(None) is None

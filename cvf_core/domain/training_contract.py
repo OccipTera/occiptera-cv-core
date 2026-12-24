@@ -37,7 +37,7 @@ TASKS = ("detect", "segment", "obb", "classify", "pose")
 WEIGHTS_SOURCES = ("framework", "catalog")
 # The dataset layouts core can build. Kept here because dataset_views needs numpy, which the API does not
 # install; a test checks it equals dataset_views.LAYOUTS.
-KNOWN_LAYOUTS = ("yolo-boxes", "yolo-polygons", "coco-boxes")
+KNOWN_LAYOUTS = ("yolo-boxes", "yolo-polygons", "yolo-obb", "coco-boxes")
 _TYPES = ("int", "float", "choice", "autoFloat")
 # The minutes a family may cap a run at: 10 to 2880 (two days).
 _MAX_RUN_MINUTES = (10, 2880)

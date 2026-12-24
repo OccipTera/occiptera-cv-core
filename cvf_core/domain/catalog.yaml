@@ -60,6 +60,15 @@ training_models:
   - id: yolo26m-seg
     name: yolo26m-seg
     family: ultralytics.segment
+  - id: yolo26n-obb
+    name: yolo26n-obb
+    family: ultralytics.obb
+  - id: yolo26s-obb
+    name: yolo26s-obb
+    family: ultralytics.obb
+  - id: yolo26m-obb
+    name: yolo26m-obb
+    family: ultralytics.obb
   - id: rfdetr-nano
     name: RF-DETR Nano
     family: rfdetr.detect
