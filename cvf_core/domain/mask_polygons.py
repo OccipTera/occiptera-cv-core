@@ -12,6 +12,9 @@ two kinds of mask. One with more than ``_MAX_TOTAL_PARTS`` parts of any size is 
 contour is built (every contour costs memory, so a mask of dots would cost gigabytes). One with more
 than ``_MAX_KEPT_PARTS`` kept parts is refused before joining: joining many parts costs steeply more
 than joining a few, so a mask that would take too long is refused instead of traced.
+
+:func:`mask_to_oriented_box` fits the smallest rotated box inside the frame around the same kept parts
+(the oriented-box training layout).
 """
 
 from __future__ import annotations
@@ -130,6 +133,111 @@ def trace_mask(mask: np.ndarray, width: int, height: int) -> MaskTrace | None:
         return None
     return MaskTrace(
         polygon=[(round(x / width, 6), round(y / height, 6)) for x, y in points],
+        parts_total=total,
+        parts_kept=len(kept),
+    )
+
+
+@dataclass(frozen=True)
+class OrientedBox:
+    """A mask's rotated box: four normalised corners plus how well it fits the mask.
+
+    ``corners`` are x/y in 0..1, rounded to 6 decimals, in ``cv2.boxPoints`` order (the walk is
+    clockwise on screen). ``fill`` is the mask area over the box's area and ``upright_fill`` the mask
+    area over the upright bounding box's area. ``parts_total`` and ``parts_kept`` are the mask's part
+    counts, as in :class:`MaskTrace`.
+    """
+
+    corners: list[tuple[float, float]]
+    fill: float
+    upright_fill: float
+    parts_total: int
+    parts_kept: int
+
+
+# Slack when asking whether a corner lies inside the frame (float noise in the rotation).
+_FRAME_EPSILON = 1e-6
+
+
+def _best_rectangle(hull: np.ndarray, width: int, height: int) -> tuple[np.ndarray, float] | None:
+    """The smallest rectangle around ``hull`` whose four corners lie inside ``[0,width]x[0,height]``.
+
+    ``hull`` is ``(n, 2)`` in pixel-edge coordinates. Candidates are the upright rectangle and the one
+    aligned with each hull edge; the minimum-area rectangle around a convex shape always has a side on
+    a hull edge, so this is ``cv2.minAreaRect`` when that rectangle is already in the frame, and the
+    best in-frame one otherwise. The upright rectangle always qualifies. Returns ``(corners (4, 2),
+    area)``.
+    """
+    edges = np.roll(hull, -1, axis=0) - hull
+    lengths = np.hypot(edges[:, 0], edges[:, 1])
+    edges = edges[lengths > 1e-9] / lengths[lengths > 1e-9, None]
+    directions = np.vstack([[1.0, 0.0], edges])  # row 0 is the upright candidate
+    perpendiculars = np.column_stack([-directions[:, 1], directions[:, 0]])
+
+    along = directions @ hull.T  # (candidates, points)
+    across = perpendiculars @ hull.T
+    lo_u, hi_u = along.min(1), along.max(1)
+    lo_v, hi_v = across.min(1), across.max(1)
+    areas = (hi_u - lo_u) * (hi_v - lo_v)
+
+    # Corner order (lo_u,lo_v) (hi_u,lo_v) (hi_u,hi_v) (lo_u,hi_v), as (candidates, 4, 2).
+    us = np.stack([lo_u, hi_u, hi_u, lo_u], axis=1)
+    vs = np.stack([lo_v, lo_v, hi_v, hi_v], axis=1)
+    corners = us[:, :, None] * directions[:, None, :] + vs[:, :, None] * perpendiculars[:, None, :]
+    inside = (
+        (corners[:, :, 0] >= -_FRAME_EPSILON)
+        & (corners[:, :, 0] <= width + _FRAME_EPSILON)
+        & (corners[:, :, 1] >= -_FRAME_EPSILON)
+        & (corners[:, :, 1] <= height + _FRAME_EPSILON)
+    ).all(axis=1)
+    inside[0] = True
+    areas = np.where(inside, areas, np.inf)
+    best = int(np.argmin(areas))
+    return corners[best], float(areas[best])
+
+
+def mask_to_oriented_box(mask: np.ndarray, width: int, height: int) -> OrientedBox | None:
+    """The smallest rotated box around a binary full-frame mask that stays inside the frame.
+
+    Works in pixel-edge coordinates, where pixel ``(x, y)`` covers ``[x, x+1] x [y, y+1]`` and the frame
+    is ``[0, width] x [0, height]``. The points are the four square corners of every boundary pixel of
+    every kept part (:func:`_kept_parts`, so specks are ignored as in the polygon), and the box is the
+    smallest rectangle around their convex hull whose four corners are all in the frame. So every mask
+    pixel of the kept parts lies inside the box, the corners are real corners of a rectangle (never
+    clamped one by one, which would bend it), and a mask away from the edge gets exactly
+    ``cv2.minAreaRect``'s rectangle. Returns None when no part is kept, when more than
+    ``_MAX_TOTAL_PARTS`` parts exist or more than ``_MAX_KEPT_PARTS`` are kept, or when a side is below
+    one pixel.
+    """
+    import cv2
+
+    binary = (np.asarray(mask) > 0).astype(np.uint8) * 255
+    if _has_too_many_parts(binary):
+        return None
+    kept, total = _kept_parts(binary)
+    if not kept or len(kept) > _MAX_KEPT_PARTS:
+        return None
+
+    pixels = np.vstack([contour.reshape(-1, 2) for contour in kept]).astype(np.float32)
+    square = np.array([[0, 0], [1, 0], [0, 1], [1, 1]], dtype=np.float32)
+    points = (pixels[:, None, :] + square[None, :, :]).reshape(-1, 2)
+    hull = cv2.convexHull(points).reshape(-1, 2).astype(float)
+    if len(hull) < 3:
+        return None
+
+    corners, area = _best_rectangle(hull, width, height)
+    side_a = float(np.hypot(*(corners[1] - corners[0])))
+    side_b = float(np.hypot(*(corners[2] - corners[1])))
+    if min(side_a, side_b) < 1.0 - 1e-6:
+        return None
+
+    mask_area = float(np.count_nonzero(binary))
+    upright_area = float((hull[:, 0].max() - hull[:, 0].min()) * (hull[:, 1].max() - hull[:, 1].min()))
+    normalised = np.clip(corners / np.array([width, height], dtype=float), 0.0, 1.0)
+    return OrientedBox(
+        corners=[(round(float(x), 6), round(float(y), 6)) for x, y in normalised],
+        fill=min(1.0, mask_area / area),
+        upright_fill=min(1.0, mask_area / upright_area),
         parts_total=total,
         parts_kept=len(kept),
     )

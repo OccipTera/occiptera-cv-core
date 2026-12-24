@@ -280,9 +280,10 @@ def test_the_process_pool_path_gives_the_same_result_as_in_process(version_dir, 
 
 
 def test_layout_needs_and_the_unknown_layout_error():
-    assert LAYOUTS == ("yolo-boxes", "yolo-polygons", "coco-boxes")
+    assert LAYOUTS == ("yolo-boxes", "yolo-polygons", "yolo-obb", "coco-boxes")
     assert layout_needs("yolo-boxes") == frozenset({"labels"})
     assert layout_needs("yolo-polygons") == frozenset({"labels", "masks"})
+    assert layout_needs("yolo-obb") == frozenset({"labels", "masks"})
     assert layout_needs("coco-boxes") == frozenset({"labels"})
     with pytest.raises(ValueError):
         layout_needs("yolo-segmentation")
@@ -616,3 +617,138 @@ def test_a_manifest_frame_of_exactly_8192_wide_is_allowed(tmp_path):
         size=(8192, H),
     )
     assert build_view("yolo-polygons", version, tmp_path / "view").label_files == 1
+
+
+# ---------------------------------------------------------------------------------------------
+# yolo-obb: one rotated box (nine numbers) per mask, with the same cross-checks as yolo-polygons.
+
+
+def test_the_obb_rows_are_nine_numbers_with_contiguous_class_ids(version_dir, tmp_path):
+    summary = build_view("yolo-obb", version_dir, tmp_path / "view")
+    lines = (tmp_path / "view" / "labels" / "000000.txt").read_text().splitlines()
+    assert [int(line.split()[0]) for line in lines] == [0, 1]
+    for line in lines:
+        fields = line.split()
+        assert len(fields) == 9
+        assert all(0.0 <= float(value) <= 1.0 for value in fields[1:])
+        assert all(len(value.split(".")[1]) == 6 for value in fields[1:])
+    assert (tmp_path / "view" / "labels" / "000002.txt").read_text() == ""
+    assert summary.label_files == 4 and summary.instances == 6 and summary.left_out == {}
+    assert (tmp_path / "view" / "data.yaml").is_file()
+
+
+def test_an_upright_box_mask_gives_its_own_corners_and_full_fill(tmp_path):
+    version = _make_version(
+        tmp_path,
+        objects={1: 3},
+        rows={0: [(3, 10, 10, 30, 30)]},
+        masks={0: {1: _box_mask(10, 10, 30, 30)}},
+        split={"train": [0], "val": []},
+    )
+    summary = build_view("yolo-obb", version, tmp_path / "view")
+    values = [float(v) for v in (tmp_path / "view" / "labels" / "000000.txt").read_text().split()[1:]]
+    xs, ys = values[0::2], values[1::2]
+    assert (min(xs), max(xs)) == pytest.approx((0.1, 0.3)) and (min(ys), max(ys)) == pytest.approx((0.2, 0.6))
+    assert summary.mean_fill == pytest.approx(1.0) and summary.mean_upright_fill == pytest.approx(1.0)
+    assert summary.mean_iou is None and summary.min_iou is None
+
+
+def test_obb_leaves_out_the_same_frames_as_the_polygon_view(tmp_path):
+    missing_outline = _make_version(
+        tmp_path,
+        objects={1: 3, 2: 7},
+        rows={0: [(3, 10, 10, 30, 30), (7, 50, 5, 90, 25)], 1: []},
+        masks={0: {1: _box_mask(10, 10, 30, 30)}},
+        split={"train": [0, 1], "val": []},
+        name="a",
+    )
+    missing_mask = _make_version(
+        tmp_path,
+        objects={1: 3, 2: 3},
+        rows={0: [(3, 10, 10, 30, 30), (3, 50, 5, 90, 25)], 1: []},
+        masks={0: {1: _box_mask(10, 10, 30, 30)}},
+        split={"train": [0, 1], "val": []},
+        name="b",
+    )
+    unusable = _make_version(
+        tmp_path,
+        objects={1: 3},
+        rows={0: [(3, 10, 10, 30, 30)], 1: []},
+        masks={0: {1: np.zeros((H, W), dtype=np.uint8)}},
+        split={"train": [0, 1], "val": []},
+        name="c",
+    )
+    for version, reason in ((missing_outline, "box-without-outline"), (missing_mask, "missing-mask"), (unusable, "unusable-mask")):
+        obb = build_view("yolo-obb", version, tmp_path / f"obb-{version.name}")
+        polygons = build_view("yolo-polygons", version, tmp_path / f"poly-{version.name}")
+        assert obb.left_out == polygons.left_out == {reason: 1}
+        assert obb.label_files == polygons.label_files == 1 and obb.instances == 0
+
+
+def test_the_obb_summary_counts_specks_and_multi_part_masks_and_the_fills(tmp_path, monkeypatch):
+    speckled = _box_mask(10, 10, 30, 30)
+    speckled[40:42, 20:22] = 255
+    two_part = _box_mask(10, 10, 30, 30)
+    two_part[10:30, 60:80] = 255
+    version = _make_version(
+        tmp_path,
+        objects={1: 3, 2: 7},
+        rows={0: [_row_for(speckled, 3), _row_for(two_part, 7)]},
+        masks={0: {1: speckled, 2: two_part}},
+        split={"train": [0], "val": []},
+    )
+    summary = build_view("yolo-obb", version, tmp_path / "view")
+    assert summary.parts_dropped == 1 and summary.multi_part == 1
+    assert summary.mean_fill is not None and summary.mean_upright_fill is not None
+    assert 0.0 < summary.mean_upright_fill <= summary.mean_fill <= 1.0
+
+    monkeypatch.setattr(dataset_views, "_POOL_THRESHOLD_MASKS", 1)
+    pooled = build_view("yolo-obb", version, tmp_path / "pooled")
+    assert pooled == summary
+    assert _tree(tmp_path / "pooled" / "labels") == _tree(tmp_path / "view" / "labels")
+
+
+def test_a_real_sam_fixture_gives_the_same_row_as_mask_to_oriented_box(tmp_path):
+    from cvf_core.domain.mask_polygons import mask_to_oriented_box
+
+    mask = np.array(Image.open(SAM_FIXTURES / "thin1.png").convert("L"))
+    height, width = mask.shape
+    version = _make_version(
+        tmp_path,
+        objects={1: 3},
+        rows={0: [_row_for(mask, 3)]},
+        masks={0: {1: mask}},
+        split={"train": [0], "val": []},
+        size=(width, height),
+    )
+    summary = build_view("yolo-obb", version, tmp_path / "view")
+    box = mask_to_oriented_box(mask, width, height)
+    parts = (tmp_path / "view" / "labels" / "000000.txt").read_text().split()
+    assert parts[0] == "0"
+    assert [float(v) for v in parts[1:]] == [value for corner in box.corners for value in corner]
+    assert summary.parts_dropped == 1 and summary.mean_fill == pytest.approx(box.fill)
+
+
+def test_the_obb_view_has_no_polygon_iou_gate(tmp_path, monkeypatch):
+    version = _make_version(
+        tmp_path,
+        objects={1: 3},
+        rows={0: [(3, 10, 10, 30, 30)]},
+        masks={0: {1: _box_mask(10, 10, 30, 30)}},
+        split={"train": [0], "val": []},
+    )
+    monkeypatch.setattr(dataset_views, "polygon_iou", lambda polygon, mask: 0.1)
+    assert build_view("yolo-obb", version, tmp_path / "view").left_out == {}
+
+
+def test_the_obb_view_refuses_a_frame_over_the_size_cap(tmp_path):
+    version = _make_version(
+        tmp_path, objects={1: 3}, rows={0: []}, masks={}, split={"train": [0], "val": []}, size=(9000, 100)
+    )
+    with pytest.raises(ValueError, match="yolo-obb view refuses"):
+        build_view("yolo-obb", version, tmp_path / "view")
+
+
+def test_the_fill_fields_default_to_none():
+    summary = ViewSummary(1, 1, None, None, {})
+    assert summary.mean_fill is None and summary.mean_upright_fill is None

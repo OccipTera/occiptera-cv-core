@@ -14,6 +14,7 @@ from cvf_core.domain.training_contract import (
 )
 
 DETECT = "ultralytics.detect"
+OBB = "ultralytics.obb"
 SEGMENT = "ultralytics.segment"
 CLASSIFY = "example.classify"
 TWO = (Path(__file__).with_name("training_contract_two_families.yaml")).read_text(encoding="utf-8")
@@ -41,7 +42,9 @@ def test_shipped_contract_is_consistent(contract):
     assert set(contract.metric_ids_for(DETECT)) == {
         "trainBoxLoss", "valBoxLoss", "trainClsLoss", "valClsLoss", "precision", "recall", "map50", "map5095",
     }
-    assert set(contract.metric_ids_for(SEGMENT)) == metric_ids
+    assert set(contract.metric_ids_for(SEGMENT)) == metric_ids - {"trainAngleLoss", "valAngleLoss"}
+    assert set(contract.metric_ids_for(OBB)) == set(contract.metric_ids_for(DETECT)) | {"trainAngleLoss", "valAngleLoss"}
+    assert {p.id for p in contract.parameters_for(OBB)} == supported
     for chart in contract.charts:
         names = list(chart.metrics) + [m for v in chart.views for m in v.metrics]
         assert names and set(names) <= metric_ids
@@ -211,7 +214,7 @@ def test_the_segmentation_family_is_declared_in_full(contract):
     detect = contract.family(DETECT)
     assert (detect.task, detect.layout, detect.runner, detect.weights) == ("detect", "yolo-boxes", "ultralytics", "framework")
     assert detect.best is None and detect.tiles is None
-    assert [t.id for t in contract.tasks] == ["detect", "segment"]
+    assert [t.id for t in contract.tasks] == ["detect", "segment", "obb"]
     assert contract.family("nope") is None
 
 
@@ -222,7 +225,8 @@ def test_segmentation_metrics_charts_and_presets(contract):
     assert contract.metric("maskMap5095").bands == (0.6, 0.4) and contract.metric("maskMap50").bands == (0.8, 0.6)
     doc = contract.as_json()
     loss = next(c for c in doc["charts"] if c["id"] == "loss")
-    assert [v["id"] for v in loss["views"]] == ["box", "mask", "cls"]
+    assert [v["id"] for v in loss["views"]] == ["box", "angle", "mask", "cls"]
+    assert next(v for v in loss["views"] if v["id"] == "angle")["families"] == [OBB]
     assert next(v for v in loss["views"] if v["id"] == "mask")["families"] == [SEGMENT]
     assert "families" not in loss and "families" not in loss["views"][0]
     assert [c["id"] for c in doc["charts"]] == ["loss", "precisionRecall", "accuracy", "maskAccuracy"]
@@ -243,7 +247,7 @@ def test_as_json_serves_the_family_fields_and_tile_labels(contract):
     assert seg["best"] == "maskMap5095" and {"metric": "map5095", "label": "Box mAP50-95"} in seg["tiles"]
     detect = next(f for f in doc["families"] if f["id"] == DETECT)
     assert "best" not in detect and "tiles" not in detect
-    assert [t["id"] for t in doc["tasks"]] == ["detect", "segment"]
+    assert [t["id"] for t in doc["tasks"]] == ["detect", "segment", "obb"]
 
 
 def _contract_text(change):
@@ -267,7 +271,7 @@ def test_the_parser_refuses_an_unknown_task():
 
 
 def test_the_parser_refuses_a_layout_outside_the_registry():
-    assert set(KNOWN_LAYOUTS) == {"yolo-boxes", "yolo-polygons", "coco-boxes"}
+    assert set(KNOWN_LAYOUTS) == {"yolo-boxes", "yolo-polygons", "yolo-obb", "coco-boxes"}
     _refuses(lambda d: _family(d).update(layout="folders"), r"example.classify.*layout 'folders' is not in the dataset-view registry")
 
 
@@ -365,8 +369,8 @@ def _with_artifact(value):
 def test_the_ultralytics_families_declare_their_artifact(contract):
     text = (Path(__file__).parents[2] / "cvf_core" / "domain" / "training_contract.yaml").read_text(encoding="utf-8")
     declared = [f["id"] for f in yaml.safe_load(text)["families"] if f.get("artifact")]
-    assert declared == [DETECT, SEGMENT, "rfdetr.detect"]
-    for family_id in (DETECT, SEGMENT):
+    assert declared == [DETECT, SEGMENT, OBB, "rfdetr.detect"]
+    for family_id in (DETECT, SEGMENT, OBB):
         a = contract.family(family_id).artifact
         assert (a.weights_file, a.format, a.format_label) == DEFAULT_ARTIFACT
 
@@ -501,3 +505,19 @@ def test_an_export_entry_with_an_extra_key_or_a_repeat_is_refused():
         block = "    exports: " + json.dumps(rows) + "\n"
         with pytest.raises(ValueError, match=r"ultralytics\.detect"):
             parse_training_contract(text[:start] + block + text[end:])
+
+
+def test_the_oriented_box_family_is_declared_in_full(contract):
+    family = contract.family(OBB)
+    assert (family.task, family.layout, family.runner, family.weights) == ("obb", "yolo-obb", "ultralytics", "framework")
+    assert family.label == "Oriented object detection (YOLO)"
+    assert family.licence == contract.family(DETECT).licence and family.tier == "free"
+    assert family.artifact == contract.family(DETECT).artifact
+    assert family.best is None and family.tiles is None
+    assert contract.metric("trainAngleLoss").split == "train" and contract.metric("valAngleLoss").split == "val"
+    for preset in ("fast", "balanced", "best"):
+        resolved, _ = resolve_parameters(contract, OBB, preset, None)
+        assert resolved["batchSize"] == 16
+    assert validate_parameters(contract, OBB, {"epochs": 5})["epochs"] == 5
+    task = next(t for t in contract.as_json()["tasks"] if t["id"] == "obb")
+    assert task["label"] == "Oriented object detection"

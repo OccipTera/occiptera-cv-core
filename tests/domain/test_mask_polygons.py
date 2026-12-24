@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from cvf_core.domain.mask_polygons import mask_to_polygon, polygon_iou, trace_mask
+from cvf_core.domain.mask_polygons import mask_to_oriented_box, mask_to_polygon, polygon_iou, trace_mask
 
 # The eight real SAM 2 masks (1920x1080, binary 0/255) prepared for work item #286.
 SAM_FIXTURES = ["hole1", "hole2", "multi1", "multi2", "small1", "small2", "thin1", "thin2"]
@@ -224,3 +224,205 @@ def test_the_total_part_cap_is_exactly_4096_parts():
     assert trace is not None
     assert (trace.parts_total, trace.parts_kept) == (4096, 1)
     assert trace_mask(mask_with_dots(4096), 1920, 1080) is None
+
+
+# ---------------------------------------------------------------------------------------------
+# mask_to_oriented_box: the smallest rotated box that stays inside the frame.
+
+
+def _pixel_edge_points(mask: np.ndarray) -> np.ndarray:
+    """The four square corners of every mask pixel, in pixel-edge coordinates (the frame is [0,W]x[0,H])."""
+    ys, xs = np.nonzero(mask)
+    pixels = np.column_stack([xs, ys]).astype(np.float32)
+    square = np.array([[0, 0], [1, 0], [0, 1], [1, 1]], dtype=np.float32)
+    return (pixels[:, None, :] + square[None, :, :]).reshape(-1, 2)
+
+
+def _outside_pixels(corners, mask: np.ndarray, tolerance: float = 0.01) -> int:
+    """How many mask pixels have a square corner outside the quadrilateral (pixel-edge coordinates)."""
+    height, width = mask.shape
+    quad = np.array(corners, dtype=float) * np.array([width, height], dtype=float)
+    points = _pixel_edge_points(mask).astype(float)
+    # Signed distance to each edge line; a convex quad walked either way has all of one sign.
+    signed = np.stack([
+        ((quad[(i + 1) % 4][0] - quad[i][0]) * (points[:, 1] - quad[i][1])
+         - (quad[(i + 1) % 4][1] - quad[i][1]) * (points[:, 0] - quad[i][0])) / np.hypot(*(quad[(i + 1) % 4] - quad[i]))
+        for i in range(4)
+    ])
+    ok = (signed >= -tolerance).all(axis=0) | (signed <= tolerance).all(axis=0)
+    return int(np.count_nonzero(~ok))
+
+
+def _without_specks(mask: np.ndarray) -> np.ndarray:
+    """The mask without the parts of under 20 pixels, which the box ignores like the polygon does."""
+    import cv2
+
+    count, labels, stats, _ = cv2.connectedComponentsWithStats((mask > 0).astype(np.uint8), connectivity=8)
+    keep = [i for i in range(1, count) if stats[i, cv2.CC_STAT_AREA] >= 20]
+    return np.isin(labels, keep).astype(np.uint8) * 255
+
+
+def _naive_clamped_corners(mask: np.ndarray) -> list[tuple[float, float]]:
+    """The first draft: cv2.minAreaRect, then each corner clamped to the frame on its own."""
+    import cv2
+
+    height, width = mask.shape
+    points = _pixel_edge_points(mask)
+    corners = cv2.boxPoints(cv2.minAreaRect(points))
+    return [(min(max(x / width, 0.0), 1.0), min(max(y / height, 0.0), 1.0)) for x, y in corners]
+
+
+def _rotated_stripe(shape, centre, length, thickness, degrees) -> np.ndarray:
+    """A thick rotated stripe drawn with fillPoly; parts outside the canvas are simply cut off."""
+    import cv2
+
+    angle = np.deg2rad(degrees)
+    along = np.array([np.cos(angle), np.sin(angle)]) * length / 2
+    across = np.array([-np.sin(angle), np.cos(angle)]) * thickness / 2
+    centre = np.array(centre, dtype=float)
+    quad = np.array([centre - along - across, centre + along - across, centre + along + across, centre - along + across])
+    canvas = np.zeros(shape, np.uint8)
+    cv2.fillPoly(canvas, [np.round(quad).astype(np.int32)], 255)
+    return canvas
+
+
+def _box_area(corners, width, height) -> float:
+    pts = np.array(corners) * np.array([width, height])
+    return float(np.linalg.norm(pts[1] - pts[0]) * np.linalg.norm(pts[3] - pts[0]))
+
+
+def _is_rectangle(corners, width, height) -> bool:
+    pts = np.array(corners) * np.array([width, height])
+    sides = [pts[(i + 1) % 4] - pts[i] for i in range(4)]
+    return all(
+        abs(float(np.dot(sides[i], sides[(i + 1) % 4]))) / (np.linalg.norm(sides[i]) * np.linalg.norm(sides[(i + 1) % 4])) < 1e-3
+        for i in range(4)
+    )
+
+
+@pytest.mark.parametrize("name", SAM_FIXTURES)
+def test_oriented_box_of_every_sam_fixture_contains_the_mask(name):
+    mask = load_fixture(name)
+    box = mask_to_oriented_box(mask, 1920, 1080)
+    assert box is not None and len(box.corners) == 4
+    assert _outside_pixels(box.corners, _without_specks(mask)) == 0
+    assert all(0.0 <= v <= 1.0 for corner in box.corners for v in corner)
+    assert 0.0 < box.upright_fill <= box.fill <= 1.0
+    assert _is_rectangle(box.corners, 1920, 1080)
+
+
+@pytest.mark.parametrize("name", [n for n in SAM_FIXTURES if not n.startswith("thin")])
+def test_oriented_box_fill_is_not_below_the_upright_fill_on_the_larger_fixtures(name):
+    box = mask_to_oriented_box(load_fixture(name), 1920, 1080)
+    assert box.fill >= box.upright_fill - 0.02
+
+
+def test_oriented_box_counts_the_parts_and_ignores_the_speck_of_thin1():
+    box = mask_to_oriented_box(load_fixture("thin1"), 1920, 1080)
+    assert (box.parts_total, box.parts_kept) == (2, 1)
+    assert mask_to_oriented_box(load_fixture("multi1"), 1920, 1080).parts_kept >= 2
+
+
+def test_oriented_box_of_a_mask_in_the_frame_is_the_min_area_rectangle_of_its_pixel_edges():
+    import cv2
+
+    mask = _rotated_stripe((200, 300), (150, 100), 120, 30, 25)
+    box = mask_to_oriented_box(mask, 300, 200)
+    reference = cv2.boxPoints(cv2.minAreaRect(_pixel_edge_points(mask)))
+    assert _box_area(box.corners, 300, 200) == pytest.approx(cv2.contourArea(reference), rel=1e-4)
+    produced = np.array(box.corners) * np.array([300, 200])
+    for corner in reference:  # same four corners, in any order
+        assert np.min(np.hypot(*(produced - corner).T)) < 0.01
+
+
+def test_oriented_box_of_an_empty_or_speck_only_mask_is_none():
+    assert mask_to_oriented_box(np.zeros((50, 80), np.uint8), 80, 50) is None
+    speck = np.zeros((50, 80), np.uint8)
+    speck[5:7, 5:7] = 255  # 4 px, below the 16 px floor: nothing is kept
+    assert mask_to_oriented_box(speck, 80, 50) is None
+
+
+def test_oriented_box_of_a_square_is_full_fill_and_a_thin_strip_keeps_its_pixel_edge_width():
+    one = np.zeros((10, 10), np.uint8)
+    one[2:8, 2:8] = 255
+    assert mask_to_oriented_box(one, 10, 10).fill == pytest.approx(1.0)
+    line = np.zeros((20, 40), np.uint8)
+    line[5:7, 3:35] = 255
+    box = mask_to_oriented_box(line, 40, 20)
+    assert box is not None and _box_area(box.corners, 40, 20) == pytest.approx(64.0)
+
+
+def test_oriented_box_refuses_more_than_64_kept_parts_and_accepts_exactly_64():
+    assert mask_to_oriented_box(_grid_of_squares(65), 1920, 1080) is None
+    assert mask_to_oriented_box(_grid_of_squares(64), 1920, 1080) is not None
+
+
+def test_oriented_box_corners_are_rounded_to_six_decimals():
+    box = mask_to_oriented_box(_rotated_stripe((200, 300), (150, 100), 120, 30, 25), 300, 200)
+    assert all(round(v, 6) == v for corner in box.corners for v in corner)
+
+
+def test_a_rotated_stripe_cut_by_the_left_border_stays_inside_its_box_where_the_naive_clamp_loses_pixels():
+    mask = _rotated_stripe((120, 160), (10, 60), 140, 40, 30)
+    assert mask[:, 0].any()  # it reaches the border
+    naive = _naive_clamped_corners(mask)
+    assert _outside_pixels(naive, mask) > 0  # the witness: clamping each corner bends the rectangle
+    box = mask_to_oriented_box(mask, 160, 120)
+    assert box is not None and len(box.corners) == 4
+    assert all(0.0 <= v <= 1.0 for corner in box.corners for v in corner)
+    assert _outside_pixels(box.corners, mask) == 0
+    assert _is_rectangle(box.corners, 160, 120)
+
+
+def test_a_rotated_stripe_cut_by_the_bottom_border_stays_inside_its_box_where_the_naive_clamp_loses_pixels():
+    mask = _rotated_stripe((120, 160), (80, 110), 140, 40, -60)
+    assert mask[-1, :].any()
+    assert _outside_pixels(_naive_clamped_corners(mask), mask) > 0
+    box = mask_to_oriented_box(mask, 160, 120)
+    assert _outside_pixels(box.corners, mask) == 0
+    assert all(0.0 <= v <= 1.0 for corner in box.corners for v in corner)
+    assert _is_rectangle(box.corners, 160, 120)
+
+
+def test_a_box_corner_may_sit_exactly_on_the_far_edge():
+    mask = np.zeros((40, 60), np.uint8)
+    mask[10:30, 40:60] = 255  # the mask's last column is the frame's last column
+    box = mask_to_oriented_box(mask, 60, 40)
+    assert max(x for x, _ in box.corners) == 1.0
+    assert _outside_pixels(box.corners, mask) == 0
+    assert box.fill == pytest.approx(1.0)
+
+
+def test_random_rotated_blobs_clipped_at_every_border_stay_contained_and_in_bounds():
+    rng = np.random.default_rng(7)
+    shape = (90, 140)
+    seen_naive_failure = 0
+    for _ in range(120):
+        side = rng.integers(4)
+        centre = (rng.uniform(0, shape[1]), rng.uniform(0, shape[0]))
+        centre = [
+            (rng.uniform(-5, 10), centre[1]),
+            (rng.uniform(shape[1] - 10, shape[1] + 5), centre[1]),
+            (centre[0], rng.uniform(-5, 10)),
+            (centre[0], rng.uniform(shape[0] - 10, shape[0] + 5)),
+        ][side]
+        mask = _rotated_stripe(shape, centre, rng.uniform(30, 160), rng.uniform(8, 50), rng.uniform(0, 180))
+        if np.count_nonzero(mask) < 200:
+            continue
+        box = mask_to_oriented_box(mask, shape[1], shape[0])
+        assert box is not None
+        assert all(0.0 <= v <= 1.0 for corner in box.corners for v in corner)
+        assert _outside_pixels(box.corners, mask) == 0
+        assert _is_rectangle(box.corners, shape[1], shape[0])
+        assert box.upright_fill <= box.fill <= 1.0
+        seen_naive_failure += _outside_pixels(_naive_clamped_corners(mask), mask) > 0
+    assert seen_naive_failure > 0  # the sweep does cover the failure the fix is for
+
+
+def test_oriented_box_stays_within_the_view_time_budget():
+    mask = load_fixture("hole1")
+    mask_to_oriented_box(mask, 1920, 1080)
+    start = time.perf_counter()
+    for _ in range(5):
+        mask_to_oriented_box(mask, 1920, 1080)
+    assert (time.perf_counter() - start) / 5 < 0.1

@@ -267,10 +267,12 @@ def test_a_licensed_family_makes_every_model_of_it_licensed(monkeypatch):
 
 def test_the_shipped_catalogue_has_no_overrides_and_effective_licence_is_the_familys(contract):
     data = yaml.safe_load(CATALOG_PATH.read_text(encoding="utf-8"))
-    assert len(data["training_models"]) == 13
+    assert len(data["training_models"]) == 16
     assert not any("licence" in m or "tier" in m for m in data["training_models"])
     assert effective_licence("yolo26n") == contract.family(DETECT).licence
     assert effective_licence("yolo26n-seg") == contract.family(SEGMENT).licence
+    assert effective_licence("yolo26n-obb") == contract.family("ultralytics.obb").licence
+    assert effective_tier("yolo26m-obb") == "free"
     assert effective_tier("yolo26n") == "free"
 
 
