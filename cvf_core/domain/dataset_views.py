@@ -4,14 +4,14 @@ A view is what a trainer consumes: ``yolo-boxes`` is the flat YOLO label layout 
 labels with contiguous class ids, plus ``data.yaml``), ``coco-boxes`` is the COCO instance layout
 (``annotations/instances_{split}.json``), and ``yolo-polygons`` is the YOLO segmentation layout: one
 row per kept mask, ``<contiguous class id> x1 y1 x2 y2 ...`` with the polygon points from
-:func:`cvf_core.domain.mask_polygons.mask_to_polygon`.
+:func:`cvf_core.domain.mask_polygons.trace_mask`.
 
 The polygon layout cross-checks every frame against its masks: a frame is kept only when every class
 it labels has exactly as many masks as label rows and each row matches a distinct mask of its class
 with box IoU >= 0.5. A frame that fails is left out (no label file) and counted in the summary's
-``left_out`` by reason: ``unusable-mask`` (a mask file cannot be opened as a PNG of the frame's size
-and an allowed mode, ``trace_mask`` returned None for one of its masks — including the 64-part cap —
-or a polygon reproduces its mask with IoU below 0.85),
+``left_out`` by reason: ``unusable-mask`` (a mask file is over ``_MAX_MASK_BYTES`` or cannot be opened
+as a PNG of the frame's size and an allowed mode, ``trace_mask`` returned None for one of its masks —
+including its part caps — or a polygon reproduces its mask with IoU below 0.85),
 ``box-without-outline`` (a label row has no mask of its class, or none matches it within the IoU
 threshold) or ``missing-mask`` (a class's mask-file count differs from its label-row count). Frames
 with no label rows and no masks are kept as empty files.
@@ -57,6 +57,10 @@ _POOL_THRESHOLD_MASKS = 500
 # The largest frame dimension the yolo-polygons view decodes: a manifest frame wider or taller than
 # this is refused before any mask is opened.
 _MAX_FRAME_DIMENSION = 8192
+
+# The largest mask file opened. An 8192x8192 8-bit mask stored without any compression is about
+# 64 MiB, so no legitimate binary mask reaches this; Pillow reads unknown chunks whole into memory.
+_MAX_MASK_BYTES = 80 * 1024 * 1024
 
 # The box IoU a label row must reach against its mask for the frame to be kept.
 _MIN_BOX_IOU = 0.5
@@ -198,13 +202,16 @@ def _build_yolo_polygons(version_dir: Path, data_dir: Path) -> ViewSummary:
 def _load_mask(path: Path, width: int, height: int) -> np.ndarray | None:
     """Open one mask file, or None when it is not a usable mask of the frame's size.
 
-    The only place a mask is opened: the size and the mode are checked before the full decode, so a
-    file that declares an enormous size or is broken never allocates a huge array. None leaves the
-    frame out with the reason ``unusable-mask``.
+    The only place a mask is opened: the file's size on disk is checked before it is opened, and the
+    image size and mode before the full decode, so a file that is padded, declares an enormous size or
+    is broken never allocates a huge array. None leaves the frame out with the reason
+    ``unusable-mask``.
     """
     from PIL import Image
 
     try:
+        if path.stat().st_size > _MAX_MASK_BYTES:
+            return None
         with Image.open(path, formats=["PNG"]) as image:
             if image.size != (width, height) or image.mode not in {"1", "L", "P"}:
                 return None

@@ -11,7 +11,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from PIL import Image
+from PIL import Image, ImageFile
 
 from cvf_core.domain import dataset_views
 from cvf_core.domain.dataset_views import (
@@ -495,28 +495,83 @@ def test_the_summary_counts_default_to_zero():
 
 @pytest.mark.parametrize("broken", ["bomb-header", "jpeg-as-png", "truncated", "rgba", "wrong-size"])
 def test_a_broken_mask_file_leaves_its_frame_out(tmp_path, broken):
+    # Every replacement that decodes would pass the later checks, so only the loader can refuse it.
+    # The box sits on 8x8 block edges, so a JPEG of it has no ringing.
+    box = (8, 8, 32, 32)
     version = _make_version(
         tmp_path,
         objects={1: 3},
-        rows={0: [(3, 10, 10, 30, 30)], 1: [(3, 10, 10, 30, 30)]},
-        masks={0: {1: _box_mask(10, 10, 30, 30)}, 1: {1: _box_mask(10, 10, 30, 30)}},
+        rows={0: [(3, *box)], 1: [(3, *box)]},
+        masks={0: {1: _box_mask(*box)}, 1: {1: _box_mask(*box)}},
         split={"train": [0, 1], "val": []},
     )
     path = version / "masks" / "000001_obj1.png"
     if broken == "bomb-header":
         path.write_bytes(_png_with_ihdr(20000, 20000))
     elif broken == "jpeg-as-png":
-        Image.fromarray(np.zeros((H, W), dtype=np.uint8)).save(path, format="JPEG")
+        Image.fromarray(_box_mask(*box)).save(path, format="JPEG", quality=100)
     elif broken == "truncated":
         data = path.read_bytes()
         path.write_bytes(data[: len(data) // 2])
     elif broken == "rgba":
-        Image.fromarray(np.zeros((H, W, 4), dtype=np.uint8)).save(path)
+        Image.fromarray(np.dstack([_box_mask(*box)] * 4)).save(path)
     elif broken == "wrong-size":
-        Image.fromarray(np.zeros((H + 10, W), dtype=np.uint8)).save(path)
+        Image.fromarray(_box_mask(*box, shape=(H + 1, W))).save(path)
     summary = build_view("yolo-polygons", version, tmp_path / "view")
     assert summary.left_out == {"unusable-mask": 1}
     assert summary.label_files == 1
+
+
+@pytest.mark.parametrize("wrong", ["size", "mode"])
+def test_a_mask_of_the_wrong_size_or_mode_is_refused_before_it_is_decoded(tmp_path, monkeypatch, wrong):
+    path = tmp_path / "mask.png"
+    if wrong == "size":  # well under Pillow's own bomb limit
+        Image.fromarray(_box_mask(10, 10, 30, 30, shape=(2000, 2000))).save(path)
+    else:
+        Image.new("RGBA", (W, H), (255, 255, 255, 255)).save(path)
+    monkeypatch.setattr(ImageFile.ImageFile, "load", lambda self: pytest.fail("the mask was decoded"))
+    assert dataset_views._load_mask(path, W, H) is None
+
+
+@pytest.mark.parametrize("mode", ["1", "P"])
+def test_a_bilevel_or_palette_mask_is_accepted(tmp_path, mode):
+    version = _make_version(
+        tmp_path,
+        objects={1: 3},
+        rows={0: [(3, 10, 10, 30, 30)]},
+        masks={0: {1: _box_mask(10, 10, 30, 30)}},
+        split={"train": [0], "val": []},
+    )
+    path = version / "masks" / "000000_obj1.png"
+    if mode == "1":
+        image = Image.fromarray(_box_mask(10, 10, 30, 30) > 0)
+    else:
+        image = Image.fromarray(_box_mask(10, 10, 30, 30) // 255)
+        image.putpalette([0, 0, 0, 255, 255, 255])
+    image.save(path)
+    with Image.open(path) as saved:
+        assert saved.mode == mode
+
+    summary = build_view("yolo-polygons", version, tmp_path / "view")
+    assert summary.left_out == {}
+    assert summary.instances == 1
+
+
+def test_a_mask_file_over_the_size_cap_is_refused_before_it_is_opened(tmp_path, monkeypatch):
+    path = tmp_path / "mask.png"
+    Image.fromarray(_box_mask(10, 10, 30, 30)).save(path)
+    monkeypatch.setattr(dataset_views, "_MAX_MASK_BYTES", path.stat().st_size)
+    assert dataset_views._load_mask(path, W, H) is not None  # exactly at the cap
+
+    path.write_bytes(path.read_bytes() + b"\0")  # still a readable PNG
+    monkeypatch.setattr(Image, "open", lambda *args, **kwargs: pytest.fail("the file was opened"))
+    assert dataset_views._load_mask(path, W, H) is None
+
+
+def test_the_size_cap_admits_an_uncompressed_mask_of_the_largest_frame():
+    side = dataset_views._MAX_FRAME_DIMENSION
+    # One filter byte per row, plus a tenth for the deflate and chunk overhead.
+    assert dataset_views._MAX_MASK_BYTES > side * (side + 1) * 1.1
 
 
 def test_a_bomb_header_mask_never_allocates_the_declared_pixels(tmp_path):
