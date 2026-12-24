@@ -1,12 +1,13 @@
 """The mask to polygon conversion: real SAM 2 masks and the synthetic edge cases around them."""
 
+import time
 from pathlib import Path
 
 import numpy as np
 import pytest
 from PIL import Image
 
-from cvf_core.domain.mask_polygons import mask_to_polygon, polygon_iou
+from cvf_core.domain.mask_polygons import mask_to_polygon, polygon_iou, trace_mask
 
 # The eight real SAM 2 masks (1920x1080, binary 0/255) prepared for work item #286.
 SAM_FIXTURES = ["hole1", "hole2", "multi1", "multi2", "small1", "small2", "thin1", "thin2"]
@@ -154,3 +155,49 @@ def test_random_multi_blob_masks_keep_a_high_iou():
         ious.append(_iou_of(mask))
     assert float(np.mean(ious)) >= 0.97
     assert min(ious) >= 0.9
+
+
+def _grid_of_squares(count: int, shape: tuple[int, int] = (1080, 1920), cell: int = 40) -> np.ndarray:
+    """``count`` separate 5x5 squares on a grid with gaps, as 0/255 uint8."""
+    height, width = shape
+    mask = np.zeros(shape, np.uint8)
+    columns = max(1, width // cell)
+    for index in range(count):
+        row, column = divmod(index, columns)
+        y, x = row * cell, column * cell
+        mask[y:y + 5, x:x + 5] = 255
+    return mask
+
+
+@pytest.mark.parametrize("name,expected_total,expected_kept", [("thin1", 2, 1), ("multi1", 3, 3)])
+def test_trace_mask_reports_the_part_counts(name, expected_total, expected_kept):
+    mask = load_fixture(name)
+    trace = trace_mask(mask, mask.shape[1], mask.shape[0])
+    assert trace is not None
+    assert trace.parts_total == expected_total
+    assert trace.parts_kept == expected_kept
+
+
+@pytest.mark.parametrize("name", SAM_FIXTURES)
+def test_trace_mask_gives_the_same_polygon_as_mask_to_polygon(name):
+    mask = load_fixture(name)
+    trace = trace_mask(mask, mask.shape[1], mask.shape[0])
+    assert trace is not None
+    assert trace.polygon == mask_to_polygon(mask, mask.shape[1], mask.shape[0])
+
+
+def test_a_mask_with_500_parts_is_refused_quickly():
+    mask = _grid_of_squares(500)
+    started = time.perf_counter()
+    trace = trace_mask(mask, 1920, 1080)
+    assert time.perf_counter() - started < 1.0
+    assert trace is None
+
+
+def test_the_part_cap_is_exactly_64_kept_parts():
+    assert trace_mask(_grid_of_squares(64), 1920, 1080) is not None
+    assert trace_mask(_grid_of_squares(65), 1920, 1080) is None
+
+
+def test_an_empty_mask_traces_to_nothing():
+    assert trace_mask(np.zeros((1080, 1920), np.uint8), 1920, 1080) is None

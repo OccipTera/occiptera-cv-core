@@ -5,9 +5,16 @@ The mask is a 2-D array (bool or 0/255 uint8) of shape ``(height, width)``; the 
 normalised x/y in 0..1 (x divided by width, y by height), rounded to 6 decimals. Interior holes are
 ignored (the polygon follows the outer boundary): that is intended for the segmentation layout.
 ``cv2`` is imported inside the functions, never at module top.
+
+:func:`mask_to_polygon` traces every part that passes the area filter. :func:`trace_mask` traces the
+same polygon but also reports how many parts the mask had in total and how many were kept, and refuses
+a mask with more than ``_MAX_KEPT_PARTS`` kept parts: joining many parts costs steeply more than
+joining a few, so a mask that would take too long is refused instead of traced.
 """
 
 from __future__ import annotations
+
+from dataclasses import dataclass
 
 import numpy as np
 
@@ -18,6 +25,44 @@ _MIN_PART_AREA_FRACTION = 0.005
 # Simplification epsilon floor and fraction of the part's perimeter.
 _EPSILON_FLOOR = 1.0
 _EPSILON_FRACTION = 0.002
+# More kept parts than this and the join cost grows too steeply: trace_mask refuses the mask.
+_MAX_KEPT_PARTS = 64
+
+
+def _kept_parts(binary: np.ndarray) -> tuple[list[np.ndarray], int]:
+    """The contours whose area passes the minimum-area filter, and the total number of contours found.
+
+    ``binary`` is the mask as 0/255 uint8. Parts below ``max(_MIN_PART_AREA_PX,
+    _MIN_PART_AREA_FRACTION * largest)`` are dropped.
+    """
+    import cv2
+
+    contours, _ = cv2.findContours(binary, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    if not contours:
+        return [], 0
+    areas = [cv2.contourArea(contour) for contour in contours]
+    minimum_area = max(_MIN_PART_AREA_PX, _MIN_PART_AREA_FRACTION * max(areas))
+    kept = [contour for contour, area in zip(contours, areas) if area >= minimum_area]
+    return kept, len(contours)
+
+
+def _join_parts(kept: list[np.ndarray]) -> list[tuple[float, float]]:
+    """Simplify each part and join them into one closed walk in pixel coordinates.
+
+    The largest part starts the walk; the rest follow in area order. The parts are joined by a minimum
+    spanning tree of shortest bridges: from the largest part to the nearest next part over a zero-width
+    bridge, continuing around that part, repeating. Every bridge is walked both ways (out to the child
+    part, round it, back over the same segment), so its chord cancels exactly under fillPoly and the
+    shortest ones leave the fewest edge pixels.
+    """
+    import cv2
+
+    kept.sort(key=cv2.contourArea, reverse=True)
+    parts = []
+    for contour in kept:
+        epsilon = max(_EPSILON_FLOOR, _EPSILON_FRACTION * cv2.arcLength(contour, True))
+        parts.append(cv2.approxPolyDP(contour, epsilon, True).reshape(-1, 2).astype(float))
+    return _walk_tree(parts)
 
 
 def mask_to_polygon(mask: np.ndarray, width: int, height: int) -> list[tuple[float, float]] | None:
@@ -25,38 +70,52 @@ def mask_to_polygon(mask: np.ndarray, width: int, height: int) -> list[tuple[flo
 
     Binarises the mask, traces the outer boundary of every part (interior holes are ignored), drops
     parts whose area is below ``max(16 px, 0.5 % of the largest part's area)``, simplifies each kept
-    part, and joins several parts into ONE polygon at their nearest points: from the largest part to
-    the nearest next part over a zero-width bridge, continuing around that part, repeating. Fewer than
-    3 points in the end, or no part, gives None.
+    part, and joins several parts into ONE polygon at their nearest points (see :func:`trace_mask` for
+    the part counts and the cap). Fewer than 3 points in the end, or no part, gives None.
     """
-    import cv2
-
     binary = (np.asarray(mask) > 0).astype(np.uint8) * 255
-    contours, _ = cv2.findContours(binary, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
-    if not contours:
-        return None
-
-    areas = [cv2.contourArea(contour) for contour in contours]
-    minimum_area = max(_MIN_PART_AREA_PX, _MIN_PART_AREA_FRACTION * max(areas))
-    kept = [contour for contour, area in zip(contours, areas) if area >= minimum_area]
+    kept, _ = _kept_parts(binary)
     if not kept:
         return None
 
-    # The largest part starts the walk; the rest follow in area order.
-    kept.sort(key=cv2.contourArea, reverse=True)
-    parts = []
-    for contour in kept:
-        epsilon = max(_EPSILON_FLOOR, _EPSILON_FRACTION * cv2.arcLength(contour, True))
-        parts.append(cv2.approxPolyDP(contour, epsilon, True).reshape(-1, 2).astype(float))
-
-    # The parts are joined by a minimum spanning tree of shortest bridges. Every bridge is walked both
-    # ways (out to the child part, round it, back over the same segment), so its chord cancels exactly
-    # under fillPoly and the shortest ones leave the fewest edge pixels.
-    points = _walk_tree(parts)
+    points = _join_parts(kept)
 
     if len(points) < 3:
         return None
     return [(round(x / width, 6), round(y / height, 6)) for x, y in points]
+
+
+@dataclass(frozen=True)
+class MaskTrace:
+    """What :func:`trace_mask` found: the polygon plus the mask's part counts."""
+
+    polygon: list[tuple[float, float]]
+    parts_total: int
+    parts_kept: int
+
+
+def trace_mask(mask: np.ndarray, width: int, height: int) -> MaskTrace | None:
+    """Like :func:`mask_to_polygon`, but also reports the part counts, and refuses over-large masks.
+
+    ``polygon`` is identical to :func:`mask_to_polygon`'s for the same mask. Returns None when there
+    is no kept part, when the polygon has fewer than 3 points, or when MORE THAN ``_MAX_KEPT_PARTS``
+    parts are kept; the cap is checked before any simplifying or joining, so a mask with too many parts
+    costs no more than the contour trace itself.
+    """
+    binary = (np.asarray(mask) > 0).astype(np.uint8) * 255
+    kept, total = _kept_parts(binary)
+    if not kept or len(kept) > _MAX_KEPT_PARTS:
+        return None
+
+    points = _join_parts(kept)
+
+    if len(points) < 3:
+        return None
+    return MaskTrace(
+        polygon=[(round(x / width, 6), round(y / height, 6)) for x, y in points],
+        parts_total=total,
+        parts_kept=len(kept),
+    )
 
 
 def polygon_iou(polygon: list[tuple[float, float]], mask: np.ndarray) -> float:

@@ -9,11 +9,16 @@ row per kept mask, ``<contiguous class id> x1 y1 x2 y2 ...`` with the polygon po
 The polygon layout cross-checks every frame against its masks: a frame is kept only when every class
 it labels has exactly as many masks as label rows and each row matches a distinct mask of its class
 with box IoU >= 0.5. A frame that fails is left out (no label file) and counted in the summary's
-``left_out`` by reason: ``unusable-mask`` (``mask_to_polygon`` returned None for one of its masks, a mask's shape is not the
-frame's, or a polygon reproduces its mask with IoU below 0.85),
+``left_out`` by reason: ``unusable-mask`` (a mask file cannot be opened as a PNG of the frame's size
+and an allowed mode, ``trace_mask`` returned None for one of its masks — including the 64-part cap —
+or a polygon reproduces its mask with IoU below 0.85),
 ``box-without-outline`` (a label row has no mask of its class, or none matches it within the IoU
 threshold) or ``missing-mask`` (a class's mask-file count differs from its label-row count). Frames
 with no label rows and no masks are kept as empty files.
+
+The summary also counts, over the kept frames only, the masks that lost at least one speck
+(``parts_dropped``) and the masks with more than one kept part (``multi_part``). A manifest frame
+wider or taller than ``_MAX_FRAME_DIMENSION`` is refused before any mask is opened.
 
 Above ``_POOL_THRESHOLD_MASKS`` masks in total the per-frame polygon work runs in a
 ``ProcessPoolExecutor``; the per-frame worker is a module-level function returning plain data.
@@ -23,6 +28,7 @@ Above ``_POOL_THRESHOLD_MASKS`` masks in total the per-frame polygon work runs i
 from __future__ import annotations
 
 import json
+import os
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
@@ -39,7 +45,7 @@ from cvf_core.domain.dataset_layouts import (
     _split_frames,
     export_coco,
 )
-from cvf_core.domain.mask_polygons import mask_to_polygon, polygon_iou
+from cvf_core.domain.mask_polygons import polygon_iou, trace_mask
 from cvf_core.domain.training_images import ensure_train_val_split, materialize_training_images
 from cvf_core.domain.training_prep import class_id_remap, copy_version_labels, write_training_data_yaml
 
@@ -47,6 +53,10 @@ LAYOUTS = ("yolo-boxes", "yolo-polygons", "coco-boxes")
 
 # Above this many masks in total, the per-frame polygon work runs in a process pool.
 _POOL_THRESHOLD_MASKS = 500
+
+# The largest frame dimension the yolo-polygons view decodes: a manifest frame wider or taller than
+# this is refused before any mask is opened.
+_MAX_FRAME_DIMENSION = 8192
 
 # The box IoU a label row must reach against its mask for the frame to be kept.
 _MIN_BOX_IOU = 0.5
@@ -71,13 +81,16 @@ def layout_needs(layout: str) -> frozenset[str]:
 
 @dataclass(frozen=True)
 class ViewSummary:
-    """What :func:`build_view` wrote: file and instance counts, polygon IoU and the left-out frames."""
+    """What :func:`build_view` wrote: file and instance counts, polygon IoU, the left-out frames and
+    the mask part counts over the kept frames."""
 
     label_files: int
     instances: int
     mean_iou: float | None
     min_iou: float | None
     left_out: dict[str, int]
+    parts_dropped: int = 0
+    multi_part: int = 0
 
 
 def build_view(layout: str, version_dir: Path, data_dir: Path) -> ViewSummary:
@@ -123,6 +136,11 @@ def _build_yolo_polygons(version_dir: Path, data_dir: Path) -> ViewSummary:
     width, height = _frame_size(version_dir)
     if width <= 0 or height <= 0:
         raise ValueError("The yolo-polygons view needs the frame size, but manifest.json has no frame width and height.")
+    if width > _MAX_FRAME_DIMENSION or height > _MAX_FRAME_DIMENSION:
+        raise ValueError(
+            f"The yolo-polygons view refuses a frame larger than {_MAX_FRAME_DIMENSION} pixels per side, "
+            f"but manifest.json says {width}x{height}."
+        )
     remap = class_id_remap(version_dir)
     object_class = _object_class(version_dir)
     frames = _version_frames(version_dir)
@@ -130,7 +148,7 @@ def _build_yolo_polygons(version_dir: Path, data_dir: Path) -> ViewSummary:
     total_masks = sum(len(_mask_paths(version_dir, frame)) for frame in frames)
     if total_masks > _POOL_THRESHOLD_MASKS:
         args = [(version_dir, frame, width, height, remap, object_class) for frame in frames]
-        with ProcessPoolExecutor() as pool:
+        with ProcessPoolExecutor(max_workers=min(os.cpu_count() or 1, 8)) as pool:
             results = list(pool.map(_polygon_frame_worker, args))
     else:
         results = [_polygon_frame_worker((version_dir, frame, width, height, remap, object_class)) for frame in frames]
@@ -139,12 +157,16 @@ def _build_yolo_polygons(version_dir: Path, data_dir: Path) -> ViewSummary:
     instances = 0
     ious: list[float] = []
     left_out: dict[str, int] = {}
+    parts_dropped = 0
+    multi_part = 0
     (data_dir / "labels").mkdir(parents=True, exist_ok=True)
-    for frame, kept, reason, lines, frame_ious in results:
+    for frame, kept, reason, lines, frame_ious, frame_parts_dropped, frame_multi_part in results:
         if kept:
             label_files += 1
             instances += len(frame_ious)
             ious.extend(frame_ious)
+            parts_dropped += frame_parts_dropped
+            multi_part += frame_multi_part
             target = data_dir / "labels" / f"{frame:06d}.txt"
             target.write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
         else:
@@ -168,39 +190,64 @@ def _build_yolo_polygons(version_dir: Path, data_dir: Path) -> ViewSummary:
         mean_iou=(sum(ious) / len(ious)) if ious else None,
         min_iou=min(ious) if ious else None,
         left_out=left_out,
+        parts_dropped=parts_dropped,
+        multi_part=multi_part,
     )
+
+
+def _load_mask(path: Path, width: int, height: int) -> np.ndarray | None:
+    """Open one mask file, or None when it is not a usable mask of the frame's size.
+
+    The only place a mask is opened: the size and the mode are checked before the full decode, so a
+    file that declares an enormous size or is broken never allocates a huge array. None leaves the
+    frame out with the reason ``unusable-mask``.
+    """
+    from PIL import Image
+
+    try:
+        with Image.open(path, formats=["PNG"]) as image:
+            if image.size != (width, height) or image.mode not in {"1", "L", "P"}:
+                return None
+            return np.asarray(image)
+    except (OSError, ValueError, Image.DecompressionBombError, SyntaxError):
+        return None
 
 
 def _polygon_frame_worker(args: tuple) -> tuple:
     """Build one frame's polygon label rows; module-level so a process pool can run it.
 
     ``args`` is ``(version_dir, frame, width, height, remap, object_class)``. Returns the plain data
-    ``(frame, kept, reason, lines, ious)``: ``lines`` are the label file's rows and ``ious`` the
-    ``polygon_iou`` of every kept mask, so no mask ever crosses the process boundary.
+    ``(frame, kept, reason, lines, ious, parts_dropped, multi_part)``: ``lines`` are the label file's
+    rows, ``ious`` the ``polygon_iou`` of every kept mask, and the two counts the masks that became
+    label rows lost at least one speck (``parts_dropped``) and had more than one kept part
+    (``multi_part``), so no mask ever crosses the process boundary.
     """
-    from PIL import Image
-
     version_dir, frame, width, height, remap, object_class = args
     rows = _label_rows(version_dir, frame)
     mask_paths = _mask_paths(version_dir, frame)
 
     if not rows and not mask_paths:
-        return (frame, True, None, [], [])
+        return (frame, True, None, [], [], 0, 0)
 
     # Trace every mask of the frame; an untraceable mask leaves the frame out.
     masks_by_class: dict[int, list[tuple[int, np.ndarray, list[tuple[float, float]]]]] = {}
+    parts_dropped = 0
+    multi_part = 0
     for object_id in sorted(mask_paths):
         raw_class = object_class.get(object_id)
         if raw_class is None:
             continue
-        with Image.open(mask_paths[object_id]) as image:
-            mask = np.asarray(image)
-        if mask.shape != (height, width):
-            return (frame, False, "unusable-mask", [], [])
-        polygon = mask_to_polygon(mask, width, height)
-        if polygon is None:
-            return (frame, False, "unusable-mask", [], [])
-        masks_by_class.setdefault(remap.get(raw_class, raw_class), []).append((object_id, mask, polygon))
+        mask = _load_mask(mask_paths[object_id], width, height)
+        if mask is None:
+            return (frame, False, "unusable-mask", [], [], 0, 0)
+        trace = trace_mask(mask, width, height)
+        if trace is None:
+            return (frame, False, "unusable-mask", [], [], 0, 0)
+        if trace.parts_total > trace.parts_kept:
+            parts_dropped += 1
+        if trace.parts_kept >= 2:
+            multi_part += 1
+        masks_by_class.setdefault(remap.get(raw_class, raw_class), []).append((object_id, mask, trace.polygon))
 
     rows_by_class: dict[int, list[tuple[float, float, float, float]]] = {}
     for raw_class, cx, cy, w, h in rows:
@@ -211,20 +258,20 @@ def _polygon_frame_worker(args: tuple) -> tuple:
         class_rows = rows_by_class[class_id]
         class_masks = masks_by_class.get(class_id, [])
         if not class_masks:
-            return (frame, False, "box-without-outline", [], [])
+            return (frame, False, "box-without-outline", [], [], 0, 0)
         if len(class_masks) != len(class_rows):
-            return (frame, False, "missing-mask", [], [])
+            return (frame, False, "missing-mask", [], [], 0, 0)
         matched = _greedy_match(class_rows, class_masks)
         if matched is None:
-            return (frame, False, "box-without-outline", [], [])
+            return (frame, False, "box-without-outline", [], [], 0, 0)
         kept.extend((object_id, class_id, polygon, polygon_iou(polygon, mask)) for object_id, mask, polygon in matched)
 
     kept.sort(key=lambda item: item[0])  # object_id order, like the version's own label files
     lines = [f"{class_id} " + " ".join(f"{x:.6f} {y:.6f}" for x, y in polygon) for _, class_id, polygon, _ in kept]
     ious = [iou for _, _, _, iou in kept]
     if any(iou < _MIN_POLYGON_IOU for iou in ious):
-        return (frame, False, "unusable-mask", [], [])
-    return (frame, True, None, lines, ious)
+        return (frame, False, "unusable-mask", [], [], 0, 0)
+    return (frame, True, None, lines, ious, parts_dropped, multi_part)
 
 
 def _greedy_match(
