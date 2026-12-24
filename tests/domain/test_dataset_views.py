@@ -4,14 +4,23 @@ from __future__ import annotations
 
 import json
 import shutil
+import struct
+import tracemalloc
+import zlib
 from pathlib import Path
 
 import numpy as np
 import pytest
-from PIL import Image
+from PIL import Image, ImageFile
 
 from cvf_core.domain import dataset_views
-from cvf_core.domain.dataset_views import LAYOUTS, build_view, layout_needs, materialize_view_images
+from cvf_core.domain.dataset_views import (
+    LAYOUTS,
+    ViewSummary,
+    build_view,
+    layout_needs,
+    materialize_view_images,
+)
 from cvf_core.domain.mask_polygons import mask_to_polygon, polygon_iou
 from cvf_core.domain.training_prep import copy_version_labels, write_training_data_yaml
 
@@ -30,6 +39,34 @@ def _box_mask(x1: int, y1: int, x2: int, y2: int, shape: tuple[int, int] = (H, W
     array = np.zeros(shape, dtype=np.uint8)
     array[y1:y2, x1:x2] = 255
     return array
+
+
+def _grid_mask(count: int, shape: tuple[int, int] = (H, W)) -> np.ndarray:
+    """``count`` separate 5x5 squares on a grid with gaps, as 0/255 uint8."""
+    height, width = shape
+    mask = np.zeros(shape, dtype=np.uint8)
+    columns = max(1, width // 40)
+    for index in range(count):
+        row, column = divmod(index, columns)
+        y, x = row * 40, column * 40
+        mask[y:y + 5, x:x + 5] = 255
+    return mask
+
+
+def _png_with_ihdr(width: int, height: int) -> bytes:
+    """A PNG whose IHDR declares the given size, with a tiny IDAT: never decodes to that size."""
+
+    def chunk(tag: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 0, 0, 0, 0)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(b"\x00" * 10)) + chunk(b"IEND", b"")
+
+
+def _row_for(mask: np.ndarray, raw_class: int) -> tuple[int, int, int, int, int]:
+    """A label row whose box is the mask's own bounding box, so the frame is kept."""
+    ys, xs = np.where(mask > 0)
+    return (raw_class, int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1)
 
 
 def _make_version(
@@ -377,5 +414,205 @@ def test_polygons_work_when_the_split_has_no_validation_frames(tmp_path):
         rows={0: [(3, 10, 10, 30, 30)]},
         masks={0: {1: _box_mask(10, 10, 30, 30)}},
         split={"train": [0], "val": []},
+    )
+    assert build_view("yolo-polygons", version, tmp_path / "view").label_files == 1
+
+
+def test_a_frame_whose_mask_has_500_parts_is_left_out(tmp_path):
+    # The 64-part cap refuses the 500-blob mask; the other frame's box mask is kept.
+    version = _make_version(
+        tmp_path,
+        objects={1: 3},
+        rows={0: [(3, 10, 10, 30, 30)], 1: [(3, 10, 10, 30, 30)]},
+        masks={0: {1: _grid_mask(500, shape=(1080, 1920))}, 1: {1: _box_mask(10, 10, 30, 30, shape=(1080, 1920))}},
+        split={"train": [0, 1], "val": []},
+        size=(1920, 1080),
+    )
+    summary = build_view("yolo-polygons", version, tmp_path / "view")
+    assert summary.left_out == {"unusable-mask": 1}
+    assert summary.label_files == 1 and summary.instances == 1
+
+
+def test_the_summary_counts_specks_and_multi_part_masks(tmp_path, monkeypatch):
+    speckled = _box_mask(10, 10, 30, 30)
+    speckled[40:42, 20:22] = 255  # a 2x2 speck, below the 16 px floor
+    two_part = _box_mask(10, 10, 30, 30)
+    two_part[10:30, 60:80] = 255  # a second, separate rectangle
+    version = _make_version(
+        tmp_path,
+        objects={1: 3, 2: 7},
+        rows={0: [_row_for(speckled, 3), _row_for(two_part, 7)]},
+        masks={0: {1: speckled, 2: two_part}},
+        split={"train": [0], "val": []},
+    )
+    summary = build_view("yolo-polygons", version, tmp_path / "view")
+    assert summary.parts_dropped == 1  # the speckled mask lost its speck
+    assert summary.multi_part == 1  # the two-part mask kept both parts
+
+    # The same counts through the process pool.
+    monkeypatch.setattr(dataset_views, "_POOL_THRESHOLD_MASKS", 1)
+    pooled = build_view("yolo-polygons", version, tmp_path / "pooled")
+    assert pooled.parts_dropped == 1 and pooled.multi_part == 1
+
+
+def test_a_speckled_mask_in_a_left_out_frame_counts_nothing(tmp_path):
+    speckled = _box_mask(10, 10, 30, 30)
+    speckled[40:42, 20:22] = 255
+    version = _make_version(
+        tmp_path,
+        objects={1: 3, 2: 7},
+        rows={0: [_row_for(speckled, 3)], 1: [_row_for(speckled, 3)]},
+        masks={0: {1: _box_mask(10, 10, 30, 30)}, 1: {1: speckled, 2: np.zeros((H, W), dtype=np.uint8)}},
+        split={"train": [0, 1], "val": []},
+    )
+    summary = build_view("yolo-polygons", version, tmp_path / "view")
+    assert summary.left_out == {"unusable-mask": 1}
+    assert summary.parts_dropped == 0 and summary.multi_part == 0
+
+
+def test_a_mask_without_a_label_row_adds_nothing_to_the_counts(tmp_path):
+    # Object 2's class has no row in the frame, so its mask gives no outline and is not counted.
+    speckled_two_part = _box_mask(10, 10, 30, 30)
+    speckled_two_part[10:30, 60:80] = 255
+    speckled_two_part[40:42, 20:22] = 255
+    version = _make_version(
+        tmp_path,
+        objects={1: 3, 2: 7},
+        rows={0: [(3, 10, 10, 30, 30)]},
+        masks={0: {1: _box_mask(10, 10, 30, 30), 2: speckled_two_part}},
+        split={"train": [0], "val": []},
+    )
+    summary = build_view("yolo-polygons", version, tmp_path / "view")
+    assert summary.instances == 1
+    assert summary.parts_dropped == 0 and summary.multi_part == 0
+
+
+def test_the_summary_counts_default_to_zero():
+    summary = ViewSummary(1, 1, None, None, {})
+    assert summary.parts_dropped == 0
+    assert summary.multi_part == 0
+
+
+@pytest.mark.parametrize("broken", ["bomb-header", "jpeg-as-png", "truncated", "rgba", "wrong-size"])
+def test_a_broken_mask_file_leaves_its_frame_out(tmp_path, broken):
+    # Every replacement that decodes would pass the later checks, so only the loader can refuse it.
+    # The box sits on 8x8 block edges, so a JPEG of it has no ringing.
+    box = (8, 8, 32, 32)
+    version = _make_version(
+        tmp_path,
+        objects={1: 3},
+        rows={0: [(3, *box)], 1: [(3, *box)]},
+        masks={0: {1: _box_mask(*box)}, 1: {1: _box_mask(*box)}},
+        split={"train": [0, 1], "val": []},
+    )
+    path = version / "masks" / "000001_obj1.png"
+    if broken == "bomb-header":
+        path.write_bytes(_png_with_ihdr(20000, 20000))
+    elif broken == "jpeg-as-png":
+        Image.fromarray(_box_mask(*box)).save(path, format="JPEG", quality=100)
+    elif broken == "truncated":
+        data = path.read_bytes()
+        path.write_bytes(data[: len(data) // 2])
+    elif broken == "rgba":
+        Image.fromarray(np.dstack([_box_mask(*box)] * 4)).save(path)
+    elif broken == "wrong-size":
+        Image.fromarray(_box_mask(*box, shape=(H + 1, W))).save(path)
+    summary = build_view("yolo-polygons", version, tmp_path / "view")
+    assert summary.left_out == {"unusable-mask": 1}
+    assert summary.label_files == 1
+
+
+@pytest.mark.parametrize("wrong", ["size", "mode"])
+def test_a_mask_of_the_wrong_size_or_mode_is_refused_before_it_is_decoded(tmp_path, monkeypatch, wrong):
+    path = tmp_path / "mask.png"
+    if wrong == "size":  # well under Pillow's own bomb limit
+        Image.fromarray(_box_mask(10, 10, 30, 30, shape=(2000, 2000))).save(path)
+    else:
+        Image.new("RGBA", (W, H), (255, 255, 255, 255)).save(path)
+    monkeypatch.setattr(ImageFile.ImageFile, "load", lambda self: pytest.fail("the mask was decoded"))
+    assert dataset_views._load_mask(path, W, H) is None
+
+
+@pytest.mark.parametrize("mode", ["1", "P"])
+def test_a_bilevel_or_palette_mask_is_accepted(tmp_path, mode):
+    version = _make_version(
+        tmp_path,
+        objects={1: 3},
+        rows={0: [(3, 10, 10, 30, 30)]},
+        masks={0: {1: _box_mask(10, 10, 30, 30)}},
+        split={"train": [0], "val": []},
+    )
+    path = version / "masks" / "000000_obj1.png"
+    if mode == "1":
+        image = Image.fromarray(_box_mask(10, 10, 30, 30) > 0)
+    else:
+        image = Image.fromarray(_box_mask(10, 10, 30, 30) // 255)
+        image.putpalette([0, 0, 0, 255, 255, 255])
+    image.save(path)
+    with Image.open(path) as saved:
+        assert saved.mode == mode
+
+    summary = build_view("yolo-polygons", version, tmp_path / "view")
+    assert summary.left_out == {}
+    assert summary.instances == 1
+
+
+def test_a_mask_file_over_the_size_cap_is_refused_before_it_is_opened(tmp_path, monkeypatch):
+    path = tmp_path / "mask.png"
+    Image.fromarray(_box_mask(10, 10, 30, 30)).save(path)
+    monkeypatch.setattr(dataset_views, "_MAX_MASK_BYTES", path.stat().st_size)
+    assert dataset_views._load_mask(path, W, H) is not None  # exactly at the cap
+
+    path.write_bytes(path.read_bytes() + b"\0")  # still a readable PNG
+    monkeypatch.setattr(Image, "open", lambda *args, **kwargs: pytest.fail("the file was opened"))
+    assert dataset_views._load_mask(path, W, H) is None
+
+
+def test_the_size_cap_admits_an_uncompressed_mask_of_the_largest_frame():
+    side = dataset_views._MAX_FRAME_DIMENSION
+    # One filter byte per row, plus a tenth for the deflate and chunk overhead.
+    assert dataset_views._MAX_MASK_BYTES > side * (side + 1) * 1.1
+
+
+def test_a_bomb_header_mask_never_allocates_the_declared_pixels(tmp_path):
+    version = _make_version(
+        tmp_path,
+        objects={1: 3},
+        rows={0: [(3, 10, 10, 30, 30)], 1: [(3, 10, 10, 30, 30)]},
+        masks={0: {1: _box_mask(10, 10, 30, 30)}, 1: {1: _box_mask(10, 10, 30, 30)}},
+        split={"train": [0, 1], "val": []},
+    )
+    (version / "masks" / "000001_obj1.png").write_bytes(_png_with_ihdr(20000, 20000))
+    tracemalloc.start()
+    try:
+        summary = build_view("yolo-polygons", version, tmp_path / "view")
+    finally:
+        _, peak = tracemalloc.get_traced_memory()
+        tracemalloc.stop()
+    assert peak < 50 * 1024 * 1024
+    assert summary.left_out == {"unusable-mask": 1}
+
+
+def test_a_manifest_frame_wider_than_8192_is_refused(tmp_path):
+    version = _make_version(
+        tmp_path,
+        objects={1: 3},
+        rows={0: [(3, 10, 10, 30, 30)]},
+        masks={0: {1: _box_mask(10, 10, 30, 30, shape=(H, 8193))}},
+        split={"train": [0], "val": []},
+        size=(8193, H),
+    )
+    with pytest.raises(ValueError, match="8192"):
+        build_view("yolo-polygons", version, tmp_path / "view")
+
+
+def test_a_manifest_frame_of_exactly_8192_wide_is_allowed(tmp_path):
+    version = _make_version(
+        tmp_path,
+        objects={1: 3},
+        rows={0: [(3, 10, 10, 30, 30)]},
+        masks={0: {1: _box_mask(10, 10, 30, 30, shape=(H, 8192))}},
+        split={"train": [0], "val": []},
+        size=(8192, H),
     )
     assert build_view("yolo-polygons", version, tmp_path / "view").label_files == 1
