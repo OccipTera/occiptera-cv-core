@@ -201,3 +201,26 @@ def test_the_part_cap_is_exactly_64_kept_parts():
 
 def test_an_empty_mask_traces_to_nothing():
     assert trace_mask(np.zeros((1080, 1920), np.uint8), 1920, 1080) is None
+
+
+def test_a_mask_of_dots_is_refused_before_any_contour_is_built(monkeypatch):
+    import cv2
+
+    mask = np.zeros((1080, 1920), np.uint8)
+    mask[::2, ::2] = 255
+    monkeypatch.setattr(cv2, "findContours", lambda *args, **kwargs: pytest.fail("findContours was called"))
+    assert trace_mask(mask, 1920, 1080) is None
+
+
+def test_the_total_part_cap_is_exactly_4096_parts():
+    def mask_with_dots(dots: int) -> np.ndarray:
+        mask = np.zeros((1080, 1920), np.uint8)
+        _rect(mask, 10, 10, 400, 400)  # one part that passes the area filter
+        rows, columns = np.divmod(np.arange(dots), 400)
+        mask[600 + 2 * rows, 2 * columns] = 255
+        return mask
+
+    trace = trace_mask(mask_with_dots(4095), 1920, 1080)
+    assert trace is not None
+    assert (trace.parts_total, trace.parts_kept) == (4096, 1)
+    assert trace_mask(mask_with_dots(4096), 1920, 1080) is None

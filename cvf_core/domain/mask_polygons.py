@@ -8,8 +8,10 @@ ignored (the polygon follows the outer boundary): that is intended for the segme
 
 :func:`mask_to_polygon` traces every part that passes the area filter. :func:`trace_mask` traces the
 same polygon but also reports how many parts the mask had in total and how many were kept, and refuses
-a mask with more than ``_MAX_KEPT_PARTS`` kept parts: joining many parts costs steeply more than
-joining a few, so a mask that would take too long is refused instead of traced.
+two kinds of mask. One with more than ``_MAX_TOTAL_PARTS`` parts of any size is refused before any
+contour is built (every contour costs memory, so a mask of dots would cost gigabytes). One with more
+than ``_MAX_KEPT_PARTS`` kept parts is refused before joining: joining many parts costs steeply more
+than joining a few, so a mask that would take too long is refused instead of traced.
 """
 
 from __future__ import annotations
@@ -27,6 +29,19 @@ _EPSILON_FLOOR = 1.0
 _EPSILON_FRACTION = 0.002
 # More kept parts than this and the join cost grows too steeply: trace_mask refuses the mask.
 _MAX_KEPT_PARTS = 64
+# More parts than this, of any size, and tracing the contours costs too much memory: refused first.
+_MAX_TOTAL_PARTS = 4096
+
+
+def _has_too_many_parts(binary: np.ndarray) -> bool:
+    """Whether the 0/255 uint8 mask has more than ``_MAX_TOTAL_PARTS`` 8-connected parts.
+
+    Cheap next to a contour trace (one label array, whatever the part count), so it runs first.
+    """
+    import cv2
+
+    count, _ = cv2.connectedComponents(binary, connectivity=8)
+    return count - 1 > _MAX_TOTAL_PARTS  # label 0 is the background
 
 
 def _kept_parts(binary: np.ndarray) -> tuple[list[np.ndarray], int]:
@@ -98,11 +113,13 @@ def trace_mask(mask: np.ndarray, width: int, height: int) -> MaskTrace | None:
     """Like :func:`mask_to_polygon`, but also reports the part counts, and refuses over-large masks.
 
     ``polygon`` is identical to :func:`mask_to_polygon`'s for the same mask. Returns None when there
-    is no kept part, when the polygon has fewer than 3 points, or when MORE THAN ``_MAX_KEPT_PARTS``
-    parts are kept; the cap is checked before any simplifying or joining, so a mask with too many parts
-    costs no more than the contour trace itself.
+    is no kept part, when the polygon has fewer than 3 points, when the mask has MORE THAN
+    ``_MAX_TOTAL_PARTS`` parts in total (checked before the contour trace), or when MORE THAN
+    ``_MAX_KEPT_PARTS`` parts are kept (checked before any simplifying or joining).
     """
     binary = (np.asarray(mask) > 0).astype(np.uint8) * 255
+    if _has_too_many_parts(binary):
+        return None
     kept, total = _kept_parts(binary)
     if not kept or len(kept) > _MAX_KEPT_PARTS:
         return None
