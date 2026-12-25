@@ -78,6 +78,66 @@ def materialize_training_images(
     return written, last_tick
 
 
+def cut_frames(
+    video_path: Path,
+    frames: list[int],
+    out_dir: Path,
+    progress: Callable[[int, int], Any] | None = None,
+) -> int:
+    """Cut the given frames of a video, in one pass, to ``out_dir/{frame:06d}.jpg`` (the loop of
+    ``materialize_training_images``, without any dataset files).
+
+    ``frames`` are zero-based frame indexes, each used once. The video is read forward once and stops after the
+    last wanted frame; ``progress(done, total)`` is called after each frame written. Returns how many frames were
+    written. Raises RuntimeError when the video cannot be opened, a frame cannot be written, or the video ends
+    before every wanted frame was seen (naming up to five missing indexes); ValueError for a bad frame list.
+    """
+    if not isinstance(frames, list) or not frames:
+        raise ValueError("frames must be a non-empty list of frame indexes")
+    for frame in frames:
+        if isinstance(frame, bool) or not isinstance(frame, int) or frame < 0:
+            raise ValueError("a frame index is a whole number from 0")
+    if len(set(frames)) != len(frames):
+        raise ValueError("a frame index is used more than once")
+
+    import cv2
+
+    capture = cv2.VideoCapture(str(video_path))
+    if not capture.isOpened():
+        capture.release()
+        raise RuntimeError(f"Could not open local source video: {video_path}")
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    remaining = set(frames)
+    last_wanted = max(frames)
+    total = len(frames)
+    written = 0
+    frame_index = 0
+    try:
+        while remaining and frame_index <= last_wanted:
+            ok, frame = capture.read()
+            if not ok:
+                break
+            if frame_index in remaining:
+                target = out_dir / f"{frame_index:06d}.jpg"
+                if not cv2.imwrite(str(target), frame):
+                    raise RuntimeError(f"Could not write frame image: {target}")
+                remaining.remove(frame_index)
+                written += 1
+                if progress is not None:
+                    progress(written, total)
+            frame_index += 1
+    finally:
+        capture.release()
+
+    if remaining:
+        missing = ", ".join(str(index) for index in sorted(remaining)[:5])
+        raise RuntimeError(
+            f"The local source video does not contain every requested frame (missing frame indices: {missing})"
+        )
+    return written
+
+
 def _published_split(data_dir: Path, pairs: list[tuple[Path, Path]], labels_root: Path) -> tuple[list[int], list[int]] | None:
     """Train and validation positions from the version's ``split.json`` next to the data, or None when there is none."""
     path = data_dir / "split.json"
@@ -173,4 +233,4 @@ def ensure_train_val_split(data_dir: Path, data_yaml: Path) -> tuple[int, bool]:
     return len(val_indices), independent_validation
 
 
-__all__ = ["materialize_training_images", "ensure_train_val_split"]
+__all__ = ["materialize_training_images", "cut_frames", "ensure_train_val_split"]

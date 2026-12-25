@@ -60,7 +60,7 @@ def test_shipped_contract_is_consistent(contract):
 
 def test_as_json_is_camel_case(contract):
     doc = contract.as_json()
-    assert set(doc) == {"version", "tasks", "families", "parameters", "presets", "metrics", "best", "charts", "tiles", "documents", "obligations", "hostedUse"}
+    assert set(doc) == {"version", "tasks", "families", "parameters", "presets", "metrics", "best", "charts", "tiles", "documents", "obligations", "hostedUse", "evaluation"}
     image = next(p for p in doc["parameters"] if p["id"] == "imageSize")
     assert image["legacyKey"] == "imgsz" and image["step"] == 32
     assert next(p for p in doc["presets"] if p["id"] == "fast")["relativeTime"] == 0.4

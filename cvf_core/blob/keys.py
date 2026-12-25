@@ -207,6 +207,48 @@ def training_prediction_key(run_id: str, index: int) -> str:
     return f"{run_id}/results/predictions/{index}.jpg"
 
 
+# An evaluation's id (the dispatch attempt id) and the training run it scores. Both are fixed shapes: a key is never
+# built from an id that is not an exact match, so a record or a document of one evaluation cannot name another's.
+EVALUATION_ID = re.compile(r"ev_[0-9a-f]{16}")
+TRAINING_RUN_ID = re.compile(r"train-[0-9a-f]{32}")
+# Frames an evaluation keeps next to its document (its worst frames); equal to ``evaluation.MAX_WORST_FRAMES``.
+MAX_EVALUATION_FRAMES = 24
+
+
+def _evaluation_ids(job_id: str, evaluation_id: str) -> None:
+    _plain_id(job_id, "job id")
+    if not isinstance(evaluation_id, str) or not EVALUATION_ID.fullmatch(evaluation_id):
+        raise ValueError("Invalid evaluation id")
+
+
+def evaluation_record_key(job_id: str, evaluation_id: str) -> str:
+    """Key of the API's record of one evaluation (``evaluations/{job_id}/{evaluation_id}.json``), in the training container.
+
+    It sits beside the evaluation's own folder, never inside it, so no run's write scope reaches it.
+    """
+    _evaluation_ids(job_id, evaluation_id)
+    return f"evaluations/{job_id}/{evaluation_id}.json"
+
+
+def evaluation_prefix(job_id: str, evaluation_id: str) -> str:
+    """Prefix an evaluation writes under (``evaluations/{job_id}/{evaluation_id}/``)."""
+    _evaluation_ids(job_id, evaluation_id)
+    return f"evaluations/{job_id}/{evaluation_id}/"
+
+
+def evaluation_document_key(job_id: str, evaluation_id: str) -> str:
+    """Key of an evaluation's result document (``evaluations/{job_id}/{evaluation_id}/evaluation.json``)."""
+    return f"{evaluation_prefix(job_id, evaluation_id)}evaluation.json"
+
+
+def evaluation_frame_key(job_id: str, evaluation_id: str, index: int) -> str:
+    """Key of one worst-frame picture (``.../frames/{index}.jpg``), the index a whole number from 1 to 24."""
+    prefix = evaluation_prefix(job_id, evaluation_id)
+    if isinstance(index, bool) or not isinstance(index, int) or not 1 <= index <= MAX_EVALUATION_FRAMES:
+        raise ValueError(f"an index is a whole number from 1 to {MAX_EVALUATION_FRAMES}")
+    return f"{prefix}frames/{index}.jpg"
+
+
 def normalize_video_id(path_or_url: str) -> str:
     """Reduce a stored video reference to its bare filename (the video_id).
 
@@ -245,5 +287,12 @@ __all__ = [
     "training_key",
     "training_results_key",
     "training_prediction_key",
+    "EVALUATION_ID",
+    "TRAINING_RUN_ID",
+    "MAX_EVALUATION_FRAMES",
+    "evaluation_record_key",
+    "evaluation_prefix",
+    "evaluation_document_key",
+    "evaluation_frame_key",
     "normalize_video_id",
 ]

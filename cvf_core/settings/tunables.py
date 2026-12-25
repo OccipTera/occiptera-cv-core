@@ -91,6 +91,8 @@ TUNABLES: tuple[Tunable, ...] = (
             "Most tracking, re-anchor and training runs one user can have queued or running at once. 0 means no limit.", 0, 1000, "api"),
     Tunable("model_export_daily_cloud_limit", "MODEL_EXPORT_DAILY_CLOUD_LIMIT", "int", 10,
             "Most model exports one user can start per day on the cloud workers. 0 means no cloud exports.", 0, 1000, "api"),
+    Tunable("model_evaluation_max_frames", "MODEL_EVALUATION_MAX_FRAMES", "int", 5000,
+            "Most frames one model evaluation scores. A larger split is sampled evenly down to this many.", 1, 20000, "api,worker"),
     Tunable("publish_max_concurrent_per_user", "PUBLISH_MAX_CONCURRENT_PER_USER", "int", 1,
             "Most dataset-version builds one user can have running at once; further publishes wait in a queue. "
             "Other users are not delayed by this limit. 0 means no limit.", 0, 1000, "api"),

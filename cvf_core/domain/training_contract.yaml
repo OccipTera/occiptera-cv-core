@@ -20,6 +20,11 @@
 # name inside the package, weights/<weightsFile>), format (an id) and formatLabel (plain text). Missing reads as
 # the Ultralytics .pt file.
 #
+# 'evaluation' (optional) says the family's trained models can be scored on a dataset version: predictor (a closed
+# id of the runner that predicts: 'ultralytics') and metrics (contract metric ids of the family a result reports).
+# The top-level 'evaluation' block below holds every text the Evaluate page shows; a family that declares
+# 'evaluation' needs it.
+#
 # 'licence' and 'tier' say what a family's models are released under and who may use them. 'tier' is 'free'
 # or 'licensed' (missing or null reads as 'free'; a 'licensed' family is hidden until the account is
 # entitled). 'licence' is null ('not recorded') or a mapping: code and weights (an SPDX id, LicenseRef-<name>
@@ -63,6 +68,9 @@ families:
         extension: .onnx
         exporter: ultralytics
         help: FP32, fixed input size, raw outputs (no NMS). Opens in ONNX Runtime, OpenCV DNN and most inference servers.
+    evaluation:
+      predictor: ultralytics
+      metrics: [precision, recall, map50, map5095]
     tier: free
     licence:
       code: AGPL-3.0-only
@@ -569,3 +577,26 @@ documents:
   - id: sample-classes
     title: Sample predictions
     help: Object pictures the model did not train on, with its three best guesses.
+
+# The texts of the Evaluate page, which scores a trained model on a dataset version. Plain text, up to 600 characters
+# each. 'splits' lists val, train and all, in that order; 'confusion' holds {confidence} once (the page writes in the
+# confidence the scores were counted at).
+evaluation:
+  title: Evaluate a model
+  help: Score a model you trained on the frames of this version, to see how well it finds your objects and where it goes wrong.
+  splits:
+    - id: val
+      label: Validation
+      help: Frames the version held back for checking, which a model trained on this version has not studied.
+    - id: train
+      label: Training
+      help: Frames a model trained on this version studied.
+    - id: all
+      label: All frames
+      help: Every labelled frame of this version, training and validation together.
+  overlapNotes:
+    sameVersion: The model trained on these frames, so the scores will look better than they are.
+    sameVideo: This version comes from the same video the model trained on, so some frames may be ones it has seen.
+  confusion: Counted at {confidence} confidence; a box counts as found when it overlaps a labelled box by at least 50%.
+  worstFramesHelp: The frames with the most misses and false alarms, with the labelled boxes and the model's boxes drawn on each.
+  classNotice: Only classes the model and this version share are scored. The others are listed with what was found.

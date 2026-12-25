@@ -74,6 +74,23 @@ workloads:
         - { container: training, prefix: "{training_run_id}/results/predictions/" }
       write:
         - { container: training, blob: "{export_key}" }
+  model.evaluate:                     # a trained model scored on a frozen version; {run_id} here is the evaluation id
+    runtime: training
+    targets: [machine]                # phase 1: the user's own machine only; cloud is a later, additive decision
+    resources: { gpus: 1, min_vram_mb: 2000, min_compute_capability: "7.5", min_ram_mb: 8000, scratch_gb: 10 }
+    priority: 3
+    max_runtime_minutes: 20
+    cancel_grace_seconds: 30
+    min_connector: "0.1.0"
+    machine_default: on
+    artifacts:                        # exact names only; the one write prefix is built from the broker's own ids
+      read:
+        - { container: dataset-versions, prefix: "{version_prefix}", only: ["objects.json", "split.json", "manifest.json", "labels/"] }
+        - { container: training, blob: "{weights_key}" }
+        - { container: videos, blob: "{source_video.key}" }
+        - { container: dataset-versions, blob: "{source_video.key}" }
+      write:
+        - { container: training, prefix: "evaluations/{job_id}/{run_id}/" }
   compute.selftest:                   # the canary: proves the generic path without any kind-specific code
     runtime: tracking
     targets: [machine]

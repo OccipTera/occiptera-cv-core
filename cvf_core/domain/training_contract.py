@@ -87,6 +87,42 @@ class ExportFormat:
     help: str
 
 
+# Who predicts for an evaluation: a closed list of predictor ids, each a runner the training worker registers. A new
+# predictor needs code (a predict runner entry), so it is a change here too.
+PREDICTORS = ("ultralytics",)
+EVALUATION_SPLITS = ("val", "train", "all")
+_MAX_EVALUATION_TEXT = 600
+
+
+@dataclass(frozen=True)
+class EvaluationSupport:
+    """A family that can be evaluated: the predictor that runs its weights and the contract metrics a result reports."""
+
+    predictor: str
+    metrics: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class EvaluationSplit:
+    id: str
+    label: str
+    help: str
+
+
+@dataclass(frozen=True)
+class EvaluationTexts:
+    """Every text the Evaluate page shows. ``confusion`` holds ``{confidence}``, replaced by the page with a percentage."""
+
+    title: str
+    help: str
+    splits: tuple[EvaluationSplit, ...]
+    overlap_same_version: str
+    overlap_same_video: str
+    confusion: str
+    worst_frames_help: str
+    class_notice: str
+
+
 @dataclass(frozen=True)
 class Family:
     id: str
@@ -103,6 +139,7 @@ class Family:
     max_run_minutes: int | None = None  # caps a run of this family; None: no cap of its own
     artifact: Artifact = Artifact()
     exports: tuple[ExportFormat, ...] = ()  # empty: the family cannot be exported yet
+    evaluation: EvaluationSupport | None = None  # None: the family cannot be evaluated yet
 
 
 @dataclass(frozen=True)
@@ -210,6 +247,7 @@ class TrainingContract:
     documents: tuple[DocumentType, ...]
     obligations: tuple[Vocabulary, ...] = ()
     hosted_use: tuple[Vocabulary, ...] = ()
+    evaluation: EvaluationTexts | None = None  # the Evaluate page's texts; present whenever a family can be evaluated
 
     def family(self, family_id: str) -> Family | None:
         """The family with its task, layout, runner, weights source, tiles and best; None when unknown."""
@@ -274,6 +312,7 @@ class TrainingContract:
             "documents": [_document_json(d) for d in self.documents],
             "obligations": [{"id": o.id, "label": o.label, "help": o.help} for o in self.obligations],
             "hostedUse": [{"id": h.id, "label": h.label} for h in self.hosted_use],
+            **({"evaluation": _evaluation_json(self.evaluation)} if self.evaluation is not None else {}),
         }
 
 
@@ -296,7 +335,18 @@ def _family_json(f: Family) -> dict[str, Any]:
         {"format": e.format, "label": e.label, "extension": e.extension, "exporter": e.exporter, "help": e.help}
         for e in f.exports
     ]
+    if f.evaluation is not None:
+        out["evaluation"] = {"predictor": f.evaluation.predictor, "metrics": list(f.evaluation.metrics)}
     return out
+
+
+def _evaluation_json(e: EvaluationTexts) -> dict[str, Any]:
+    return {
+        "title": e.title, "help": e.help,
+        "splits": [{"id": x.id, "label": x.label, "help": x.help} for x in e.splits],
+        "overlapNotes": {"sameVersion": e.overlap_same_version, "sameVideo": e.overlap_same_video},
+        "confusion": e.confusion, "worstFramesHelp": e.worst_frames_help, "classNotice": e.class_notice,
+    }
 
 
 def _document_json(d: DocumentType) -> dict[str, Any]:
@@ -753,6 +803,69 @@ def _exports(raw: Any, where: str) -> tuple[ExportFormat, ...]:
     return tuple(out)
 
 
+def _evaluation_text(raw: Any, where: str) -> str:
+    if (
+        not isinstance(raw, str) or not raw.strip() or len(raw) > _MAX_EVALUATION_TEXT or not raw.isprintable()
+    ):
+        raise ValueError(f"{where} must be plain text of up to {_MAX_EVALUATION_TEXT} characters")
+    return raw
+
+
+def _evaluation_support(raw: Any, where: str, family: str, metrics: dict[str, Metric]) -> EvaluationSupport | None:
+    """The optional family 'evaluation': ``{predictor, metrics}``; missing or null reads as not evaluable."""
+    if raw is None:
+        return None
+    here = f"{where}: evaluation"
+    if not isinstance(raw, dict) or set(raw) != {"predictor", "metrics"}:
+        raise ValueError(f"{here} must be a mapping of predictor and metrics")
+    predictor = raw["predictor"]
+    if predictor not in PREDICTORS:
+        raise ValueError(f"{here}: predictor {predictor!r} is not one of {', '.join(PREDICTORS)}")
+    listed = raw["metrics"]
+    if not isinstance(listed, list) or not listed:
+        raise ValueError(f"{here}: 'metrics' must be a non-empty list of metric ids")
+    for metric in listed:
+        _family_metric(metric, f"{here}: metrics", metrics, family)
+    if len(set(listed)) != len(listed):
+        raise ValueError(f"{here}: 'metrics' names a metric twice")
+    return EvaluationSupport(predictor, tuple(listed))
+
+
+def _evaluation_texts(raw: Any) -> EvaluationTexts | None:
+    """The top-level 'evaluation' block; missing reads as None."""
+    if raw is None:
+        return None
+    where = f"{_WHERE}: evaluation"
+    keys = {"title", "help", "splits", "overlapNotes", "confusion", "worstFramesHelp", "classNotice"}
+    if not isinstance(raw, dict) or set(raw) != keys:
+        raise ValueError(f"{where} must be a mapping of {', '.join(sorted(keys))}")
+    splits_raw = raw["splits"]
+    if not isinstance(splits_raw, list) or [r.get("id") if isinstance(r, dict) else None for r in splits_raw] != list(EVALUATION_SPLITS):
+        raise ValueError(f"{where}: 'splits' must list {', '.join(EVALUATION_SPLITS)}, in that order")
+    splits = []
+    for n, row in enumerate(splits_raw):
+        if set(row) != {"id", "label", "help"}:
+            raise ValueError(f"{where}: splits[{n}] must be a mapping of id, label and help")
+        splits.append(EvaluationSplit(
+            row["id"], _evaluation_text(row["label"], f"{where}: splits[{n}].label"),
+            _evaluation_text(row["help"], f"{where}: splits[{n}].help"),
+        ))
+    notes = raw["overlapNotes"]
+    if not isinstance(notes, dict) or set(notes) != {"sameVersion", "sameVideo"}:
+        raise ValueError(f"{where}: 'overlapNotes' must be a mapping of sameVersion and sameVideo")
+    confusion = _evaluation_text(raw["confusion"], f"{where}: confusion")
+    if confusion.count("{confidence}") != 1:
+        raise ValueError(f"{where}: 'confusion' must contain {{confidence}} once")
+    return EvaluationTexts(
+        title=_evaluation_text(raw["title"], f"{where}: title"), help=_evaluation_text(raw["help"], f"{where}: help"),
+        splits=tuple(splits),
+        overlap_same_version=_evaluation_text(notes["sameVersion"], f"{where}: overlapNotes.sameVersion"),
+        overlap_same_video=_evaluation_text(notes["sameVideo"], f"{where}: overlapNotes.sameVideo"),
+        confusion=confusion, worst_frames_help=_evaluation_text(raw["worstFramesHelp"], f"{where}: worstFramesHelp"),
+        class_notice=_evaluation_text(raw["classNotice"], f"{where}: classNotice"),
+    )
+
+
 def _max_run_minutes(entry: dict[str, Any], where: str) -> int | None:
     """The optional 'maxRunMinutes': a whole number of minutes from 10 to 2880, or None when absent."""
     if "maxRunMinutes" not in entry:
@@ -777,7 +890,8 @@ def _family_choices(family: Family, entry: dict[str, Any], index: int, metrics: 
         tiles = tuple(_tile(t, f"{where}: tiles[{n}]", metrics, family.id) for n, t in enumerate(raw))
         if len({t.metric for t in tiles}) != len(tiles):
             raise ValueError(f"{where}: 'tiles' names a metric twice")
-    return replace(family, best=best, tiles=tiles)
+    evaluation = _evaluation_support(entry.get("evaluation"), where, family.id, metrics)
+    return replace(family, best=best, tiles=tiles, evaluation=evaluation)
 
 
 def _chart(entry: dict[str, Any], index: int, metrics: dict[str, Metric], families: set[str]) -> Chart:
@@ -843,6 +957,9 @@ def parse_training_contract(text: str) -> TrainingContract:
     documents = tuple(_document(e, i, family_ids) for i, e in enumerate(_entries(data.get("documents"), "documents")))
     obligations = _vocabulary(data.get("obligations"), "obligations", OBLIGATIONS, True)
     hosted_use = _vocabulary(data.get("hostedUse"), "hostedUse", HOSTED_USE, False)
+    evaluation = _evaluation_texts(data.get("evaluation"))
+    if evaluation is None and any(f.evaluation is not None for f in families):
+        raise ValueError(f"{_WHERE}: a family declares 'evaluation', so the file needs the top-level 'evaluation' texts")
     for family in families:
         if family.licence is None:
             continue
@@ -855,7 +972,7 @@ def parse_training_contract(text: str) -> TrainingContract:
     return TrainingContract(
         version=1, tasks=tasks, families=families, parameters=parameters, presets=presets, metrics=metrics, best=best,
         charts=charts, tiles=tiles, documents=documents,
-        obligations=obligations, hosted_use=hosted_use,
+        obligations=obligations, hosted_use=hosted_use, evaluation=evaluation,
     )
 
 

@@ -9,10 +9,18 @@ untrusted (a user's own machine can write them) and returns None for anything th
 from __future__ import annotations
 
 import json
-import math
 from typing import Any
 
 from cvf_core.domain.class_labels import safe_class_label
+from cvf_core.domain.predictions import (
+    COORDINATE_DECIMALS,
+    MAX_FRAME_SIDE,
+    MAX_POLYGON_POINTS,
+    MIN_POLYGON_POINTS,
+    finite_number,
+    parse_detection,
+    unit_value,
+)
 from cvf_core.domain.training_contract import TrainingContract
 
 LIVE_POINTS = 80
@@ -37,28 +45,16 @@ CROP_SHAPE = "square"
 CROP_SPLIT_BY = "object"
 SKIPPED_REASONS = ("tooSmall", "degenerate", "noObject")
 MAX_MASK_DETECTIONS = 50
-MIN_POLYGON_POINTS = 3
-MAX_POLYGON_POINTS = 200
 MAX_CLASSES = 100
-MAX_FRAME_SIDE = 16384
-COORDINATE_DECIMALS = 4
 MAX_PREDICTIONS = 6
 MAX_PREDICTION_BYTES = 250 * 1024
 
 # Written beside the contract's metric ids so readers that only know the old chart keep working.
 LEGACY_BOX_LOSS = "boxLoss"
 
-# Numbers are accepted only below this magnitude: math.isfinite(10**400) raises OverflowError, and an
-# int this large cannot be held exactly as a float anyway.
+# Numbers are accepted only below 2**53 (see ``predictions.finite_number``); readers of this module use ``_MAX_EXACT``.
 _MAX_EXACT = 2 ** 53
-
-
-def _finite(value: Any) -> bool:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return False
-    if isinstance(value, int):
-        return abs(value) < _MAX_EXACT
-    return math.isfinite(value) and abs(value) < _MAX_EXACT
+_finite = finite_number
 
 
 def epoch_point(epoch: int, values: dict[str, Any]) -> dict[str, Any]:
@@ -144,38 +140,12 @@ def sample_predictions_document(indexes: list[int]) -> dict[str, Any]:
     }
 
 
-def _unit(value: Any) -> float | None:
-    """``value`` rounded to the document's 4 decimals when it is a finite number in 0..1, else None."""
-    if not _finite(value) or not 0 <= value <= 1:
-        return None
-    return round(float(value), COORDINATE_DECIMALS)
+_unit = unit_value
 
 
 def _parse_mask_detection(raw: Any, class_count: int) -> dict[str, Any] | None:
-    if not isinstance(raw, dict):
-        return None
-    class_id = raw.get("classId")
-    if isinstance(class_id, bool) or not isinstance(class_id, int) or not 0 <= class_id < class_count:
-        return None
-    confidence = _unit(raw.get("confidence"))
-    box = raw.get("box")
-    polygon = raw.get("polygon")
-    if confidence is None or not isinstance(box, list) or len(box) != 4:
-        return None
-    x1, y1, x2, y2 = (_unit(v) for v in box)
-    if None in (x1, y1, x2, y2) or x1 > x2 or y1 > y2:
-        return None
-    if not isinstance(polygon, list) or not MIN_POLYGON_POINTS <= len(polygon) <= MAX_POLYGON_POINTS:
-        return None
-    points: list[list[float]] = []
-    for point in polygon:
-        if not isinstance(point, list) or len(point) != 2:
-            return None
-        x, y = _unit(point[0]), _unit(point[1])
-        if x is None or y is None:
-            return None
-        points.append([x, y])
-    return {"classId": class_id, "confidence": confidence, "box": [x1, y1, x2, y2], "polygon": points}
+    """One sample-mask detection: a box and a polygon are both required."""
+    return parse_detection(raw, class_count, "required")
 
 
 def _parse_masks(doc: dict[str, Any]) -> dict[str, Any] | None:
