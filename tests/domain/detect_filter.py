@@ -48,8 +48,9 @@ def contract_for_family(doc: dict[str, Any], family: str) -> dict[str, Any]:
     return {
         "family": {
             "id": row["id"], "label": row["label"], "help": row["help"], "licence": row["licence"], "tier": row["tier"],
-            "artifact": row["artifact"], "exports": row["exports"],
+            "artifact": row["artifact"], "exports": row["exports"], "evaluation": row.get("evaluation"),
         },
+        "evaluation": doc.get("evaluation"),
         "obligations": doc["obligations"],
         "hostedUse": doc["hostedUse"],
         "parameters": [_plain(p) for p in params],

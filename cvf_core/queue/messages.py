@@ -32,6 +32,9 @@ class JobKind(str, Enum):
     MODEL_EXPORT = "model.export"
     # Health checks of a published version (split leakage, near duplicates, label sanity); read-only on the version.
     DATASET_HEALTH = "dataset.health"
+    # Scores a trained model on a frozen dataset version. Machine-only in phase 1, so it has no queue entry yet;
+    # running it in the cloud adds `QUEUE_FOR_KIND[MODEL_EVALUATE] = "jobs-training"` and `cloud` to its targets.
+    MODEL_EVALUATE = "model.evaluate"
     # Machine-only canary: started by Run checks and the end-to-end tests, never queued.
     COMPUTE_SELFTEST = "compute.selftest"
 
