@@ -38,6 +38,28 @@ _PREPARE_BATCH_SIZE = 500
 logger = logging.getLogger(__name__)
 
 
+class StagingLimitExceeded(Exception):
+    """A prefix holds more bytes or files than the caller allows staging.
+
+    Raised before anything is downloaded or deleted. It is not a ``ValueError``
+    so callers can tell "too big" from "bad input".
+    """
+
+    def __init__(
+        self, total_bytes: int, file_count: int, max_bytes: int | None, max_files: int | None
+    ) -> None:
+        self.total_bytes = total_bytes
+        self.file_count = file_count
+        self.max_bytes = max_bytes
+        self.max_files = max_files
+        reasons = []
+        if max_bytes and total_bytes > max_bytes:
+            reasons.append(f"{total_bytes} bytes exceeds the limit of {max_bytes} bytes")
+        if max_files and file_count > max_files:
+            reasons.append(f"{file_count} files exceeds the limit of {max_files} files")
+        super().__init__("Staging limit exceeded: " + "; ".join(reasons))
+
+
 class StagingArea:
     def __init__(self, client: BlobClient, settings: HasStagingSettings) -> None:
         self._client = client
@@ -187,24 +209,42 @@ class StagingArea:
         container = self._settings.blob.dataset_container
         prefix = keys.dataset_prefix(job_id)
         dest_dir = self._datasets_dir() / str(job_id)
-        self.stage_prefix(container, prefix, dest_dir)
+        tunables = get_tunables()
+        self.stage_prefix(
+            container,
+            prefix,
+            dest_dir,
+            max_bytes=int(tunables.staging_dataset_max_bytes),
+            max_files=int(tunables.staging_dataset_max_files),
+        )
         return dest_dir
 
     def stage_prefix(
-        self, container: str, prefix: str, dest_dir: Path, include: Callable[[str], bool] | None = None
+        self,
+        container: str,
+        prefix: str,
+        dest_dir: Path,
+        include: Callable[[str], bool] | None = None,
+        *,
+        max_bytes: int | None = None,
+        max_files: int | None = None,
     ) -> int:
         """Synchronize a Blob prefix into bounded scratch and return file count.
 
         ``include`` (a test on the path relative to ``prefix``) limits the copy to
         the files a job really needs; files it skips are neither downloaded nor
         removed locally.
+
+        ``max_bytes`` / ``max_files`` (None or 0 = no limit) cap the total size
+        and count of the selected blobs; going over raises
+        :class:`StagingLimitExceeded` before anything is downloaded or deleted.
         """
         root = dest_dir.resolve()
         root.mkdir(parents=True, exist_ok=True)
         blobs = self._client.list_blobs(container, prefix)
         remote_names: set[str] = set()
-        downloads: list[Callable[[], int]] = []
-        download_names: list[str] = []
+        selected: list[tuple[str, Path, dict]] = []
+        total_bytes = 0
         for blob in blobs:
             name = str(blob["name"])
             if not name.startswith(prefix):
@@ -218,6 +258,15 @@ class StagingArea:
             if include is not None and not include(relative.as_posix()):
                 continue
             remote_names.add(relative.as_posix())
+            selected.append((name, target, blob))
+            total_bytes += int(blob["size"] or 0)
+
+        if (max_bytes and total_bytes > max_bytes) or (max_files and len(selected) > max_files):
+            raise StagingLimitExceeded(total_bytes, len(selected), max_bytes, max_files)
+
+        downloads: list[Callable[[], int]] = []
+        download_names: list[str] = []
+        for name, target, blob in selected:
             modified = blob.get("last_modified")
             remote_mtime = modified.timestamp() if modified is not None else None
             if target.is_file() and target.stat().st_size == blob["size"]:
@@ -369,4 +418,4 @@ class StagingArea:
         return removed
 
 
-__all__ = ["StagingArea"]
+__all__ = ["StagingArea", "StagingLimitExceeded"]
