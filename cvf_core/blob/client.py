@@ -140,8 +140,9 @@ def _wrap(exc: Exception, context: str) -> BlobStorageError:
     return BlobStorageError(f"{context}: {exc}")
 
 
-_DISPOSITION = r'attachment; filename="[A-Za-z0-9._+-]{1,150}"'
-_DOWNLOAD_TYPES = ("application/octet-stream", "application/json", "text/plain; charset=utf-8")
+_DISPOSITION = r'(?:attachment|inline); filename="[A-Za-z0-9._+-]{1,150}"'
+_INLINE_TYPE = "image/jpeg"
+_DOWNLOAD_TYPES = ("application/octet-stream", "application/json", "text/plain; charset=utf-8", _INLINE_TYPE)
 
 
 class BlobClient:
@@ -862,9 +863,11 @@ class BlobClient:
         from azure.storage.blob import BlobSasPermissions
 
         if content_disposition is not None and not re.fullmatch(_DISPOSITION, content_disposition):
-            raise ValueError('content_disposition must be: attachment; filename="<plain name>"')
+            raise ValueError('content_disposition must be: attachment or inline; filename="<plain name>"')
         if content_type is not None and content_type not in _DOWNLOAD_TYPES:
             raise ValueError("content_type is not one of the allowed download types")
+        if content_disposition is not None and content_disposition.startswith("inline") and content_type != _INLINE_TYPE:
+            raise ValueError("an inline link needs content_type image/jpeg")
         ttl = expiry_seconds or self._settings.signed_url_ttl_seconds
         sas = self._blob_sas(
             container,

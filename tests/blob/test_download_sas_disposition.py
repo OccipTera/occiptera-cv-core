@@ -58,3 +58,48 @@ def test_a_disposition_other_than_a_plain_attachment_is_refused(bad):
 def test_a_content_type_outside_the_allow_list_is_refused():
     with pytest.raises(ValueError):
         make(KEY).generate_download_sas("c", "k", content_type="text/html")
+
+
+INLINE = 'inline; filename="frame-12.jpg"'
+
+
+@pytest.mark.parametrize("account_key", [KEY, None], ids=["account-key", "user-delegation"])
+def test_an_inline_jpeg_link_is_allowed(account_key):
+    link = make(account_key).generate_download_sas("c", "k", content_disposition=INLINE, content_type="image/jpeg")
+    query = parse_qs(urlparse(link).query)
+    assert query["rscd"] == [INLINE] and query["rsct"] == ["image/jpeg"]
+
+
+@pytest.mark.parametrize("ctype", [None, "text/html", "application/json", "image/png"])
+def test_inline_with_any_other_type_is_refused(ctype):
+    with pytest.raises(ValueError):
+        make(KEY).generate_download_sas("c", "k", content_disposition=INLINE, content_type=ctype)
+
+
+@pytest.mark.parametrize(
+    "bad", ['inline; filename="a\r\nb.jpg"', 'inline; filename="a"b.jpg"', 'inline; filename="a\nb.jpg"', "inline", 'inline; filename="../a.jpg"x']
+)
+def test_a_bad_inline_filename_is_refused(bad):
+    with pytest.raises(ValueError):
+        make(KEY).generate_download_sas("c", "k", content_disposition=bad, content_type="image/jpeg")
+
+
+def test_the_fake_client_honours_and_records_the_same_headers():
+    import tempfile
+
+    from cvf_core.testing.blob import FakeBlobClient
+
+    with tempfile.TemporaryDirectory() as root:
+        fake = FakeBlobClient(root)
+        link = fake.generate_download_sas("c", "k", content_disposition=INLINE, content_type="image/jpeg")
+        assert parse_qs(urlparse(link).query)["rscd"] == [INLINE]
+        assert fake.download_links == [{"container": "c", "key": "k", "rscd": INLINE, "rsct": "image/jpeg"}]
+        assert fake.generate_download_sas("c", "k") == "fake://blob/c/k"
+        for kwargs in (
+            {"content_disposition": INLINE, "content_type": "text/html"},
+            {"content_disposition": INLINE},
+            {"content_disposition": 'inline; filename="a\r\nb.jpg"', "content_type": "image/jpeg"},
+            {"content_type": "text/html"},
+        ):
+            with pytest.raises(ValueError):
+                fake.generate_download_sas("c", "k", **kwargs)

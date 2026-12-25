@@ -14,13 +14,18 @@ None from ``exists``/``get_size``; a down store is simulated by setting
 from __future__ import annotations
 
 import hashlib
+import re
 import shutil
 import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, BinaryIO, Iterator
+from urllib.parse import urlencode
 
 from cvf_core.blob.client import (
+    _DISPOSITION,
+    _DOWNLOAD_TYPES,
+    _INLINE_TYPE,
     RANGE_STREAM_CHUNK_BYTES,
     BlobModifiedError,
     BlobRangeError,
@@ -36,6 +41,8 @@ class FakeBlobClient:
         self._root.mkdir(parents=True, exist_ok=True)
         self.healthy = True
         self.containers: set[str] = set()
+        # Download links minted with a content disposition or type, for tests to assert on.
+        self.download_links: list[dict[str, str]] = []
         # Simulated per-call network latency for the transfer operations
         # (upload / download / delete); 0 keeps the fake instant.
         self.latency_seconds = float(latency_seconds)
@@ -333,10 +340,27 @@ class FakeBlobClient:
         return f"fake://blob/{container}/{key}"
 
     def generate_download_sas(
-        self, container: str, key: str, expiry_seconds: int | None = None, *, internal: bool = False
+        self, container: str, key: str, expiry_seconds: int | None = None, *, internal: bool = False,
+        content_disposition: str | None = None, content_type: str | None = None,
     ) -> str:
+        """Same refusals as the real client; the headers asked for are recorded and added to the link as ``rscd``/``rsct``."""
         self._check(f"generate_download_sas {container}/{key}")
-        return f"fake://blob/{container}/{key}"
+        if content_disposition is not None and not re.fullmatch(_DISPOSITION, content_disposition):
+            raise ValueError('content_disposition must be: attachment or inline; filename="<plain name>"')
+        if content_type is not None and content_type not in _DOWNLOAD_TYPES:
+            raise ValueError("content_type is not one of the allowed download types")
+        if content_disposition is not None and content_disposition.startswith("inline") and content_type != _INLINE_TYPE:
+            raise ValueError("an inline link needs content_type image/jpeg")
+        link = f"fake://blob/{container}/{key}"
+        headers = {}
+        if content_disposition is not None:
+            headers["rscd"] = content_disposition
+        if content_type is not None:
+            headers["rsct"] = content_type
+        if headers:
+            self.download_links.append({"container": container, "key": key, **headers})
+            link += "?" + urlencode(headers)
+        return link
 
     # -- test helpers -------------------------------------------------------
 
@@ -344,6 +368,7 @@ class FakeBlobClient:
         shutil.rmtree(self._root, ignore_errors=True)
         self._root.mkdir(parents=True, exist_ok=True)
         self.containers.clear()
+        self.download_links.clear()
 
 
 __all__ = ["FakeBlobClient"]
