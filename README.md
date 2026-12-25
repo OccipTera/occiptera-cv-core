@@ -47,6 +47,7 @@ python -m pytest -q
 ```
 
 ## Changes
+- **0.20.0** Model evaluation: the `model.evaluate` job kind and its contract entries, the predictions line reader, the detection scorer and the `EvaluationDocument` v1 builder and reader. Additive; no change for callers that do not evaluate.
 - **0.19.0** `StagingArea.stage_prefix` takes optional `max_bytes` and `max_files` and raises `StagingLimitExceeded` before downloading anything; `stage_dataset` applies the new tunables `staging_dataset_max_bytes` (default 2 GiB) and `staging_dataset_max_files` (default 20000), 0 meaning no limit. Callers that pass no limits (the workers) are unchanged.
 - **0.18.0** Image classification: the `classify` task, the `ultralytics.classify` and `timm.classify` families (layout `classification-folders`), the metrics `trainLoss`, `valLoss`, `top1Accuracy` and `top5Accuracy`, the `class` loss view and the `classAccuracy` chart, `helpFor` on a document type, the `crop-summary` and `sample-classes` documents with their builders and parsers, `safe_class_label`, three `yolo26*-cls` and three `timm-*` catalogue models (the timm weights pinned to a Hub commit), and `ensure_file` limits (`max_bytes`, `deadline_seconds`, https-only redirects). All additive; detection, segmentation, oriented boxes and RF-DETR are unchanged.
 - **0.17.1** Every mask is read through one bounded reader (`cvf_core/domain/mask_io.py`), and a frame is left out of a version when none of its masks can be read.
