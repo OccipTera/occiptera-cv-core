@@ -59,7 +59,8 @@ LAYOUTS = ("yolo-boxes", "yolo-polygons", "yolo-obb", "coco-boxes")
 _POOL_THRESHOLD_MASKS = 500
 
 # The largest frame dimension the yolo-polygons view decodes: a manifest frame wider or taller than
-# this is refused before any mask is opened.
+# this is refused before any mask is opened. The real limit is the pixel cap (``mask_io.MAX_MASK_PIXELS``,
+# 64 million, about 8000x8000): a mask over it is unusable, so frames near this side length are not decoded.
 _MAX_FRAME_DIMENSION = 8192
 
 # The largest mask file opened. An 8192x8192 8-bit mask stored without any compression is about

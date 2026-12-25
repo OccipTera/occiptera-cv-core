@@ -17,13 +17,16 @@ def _save(path, array):
     return path
 
 
-def _bomb_png(path, width, height):
-    """A tiny PNG whose header declares width x height (the pixel data is one short row)."""
+def _bomb_png(path, width, height, depth=8):
+    """A tiny PNG whose header declares width x height (the pixel data is one short row).
+
+    ``depth`` 16 makes a 16-bit grey PNG, which Pillow reads as mode I;16.
+    """
     def chunk(kind, data):
         body = kind + data
         return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body))
 
-    header = struct.pack(">IIBBBBB", width, height, 8, 0, 0, 0, 0)
+    header = struct.pack(">IIBBBBB", width, height, depth, 0, 0, 0, 0)
     path.write_bytes(
         b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(b"\0" * 10)) + chunk(b"IEND", b"")
     )
@@ -75,8 +78,9 @@ def test_the_default_pixel_cap_refuses_a_header_over_it(tmp_path):
 def test_rgba_and_mode_i_masks_are_refused(tmp_path):
     rgba = tmp_path / "rgba.png"
     Image.new("RGBA", (W, H), (255, 255, 255, 255)).save(rgba)
-    mode_i = tmp_path / "i.png"
-    Image.new("I", (W, H)).save(mode_i)
+    mode_i = _bomb_png(tmp_path / "i.png", W, H, depth=16)
+    with Image.open(mode_i) as probe:
+        assert probe.mode.startswith("I")
     for path in (rgba, mode_i):
         assert read_mask(path) is None
         assert read_mask_size(path) is None

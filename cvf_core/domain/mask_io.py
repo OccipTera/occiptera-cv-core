@@ -8,6 +8,8 @@ answered with ``None`` and never allocates a large array. Nothing here raises on
 
 from __future__ import annotations
 
+import os
+import stat
 from pathlib import Path
 
 import numpy as np
@@ -29,6 +31,23 @@ def _header_ok(image: Image.Image, max_pixels: int) -> bool:
     return image.mode in MASK_MODES and 0 < width * height <= max_pixels
 
 
+def _open(path: Path | str, max_bytes: int, max_pixels: int, width: int | None, height: int | None, decode: bool):
+    """Size of (or the pixels of) a usable mask; one open file is checked and read, so it cannot be swapped."""
+    try:
+        with open(path, "rb") as handle:
+            info = os.fstat(handle.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_size > max_bytes:
+                return None
+            with Image.open(handle, formats=["PNG"]) as image:
+                if not _header_ok(image, max_pixels):
+                    return None
+                if width is not None and height is not None and image.size != (width, height):
+                    return None
+                return np.asarray(image) if decode else image.size
+    except _ERRORS:
+        return None
+
+
 def read_mask_size(
     path: Path | str,
     *,
@@ -36,15 +55,12 @@ def read_mask_size(
     max_pixels: int | None = None,
 ) -> tuple[int, int] | None:
     """``(width, height)`` of a usable mask from its header alone, or None. Never decodes pixels."""
-    max_bytes = MAX_MASK_BYTES if max_bytes is None else max_bytes
-    max_pixels = MAX_MASK_PIXELS if max_pixels is None else max_pixels
-    try:
-        if Path(path).stat().st_size > max_bytes:
-            return None
-        with Image.open(path, formats=["PNG"]) as image:
-            return image.size if _header_ok(image, max_pixels) else None
-    except _ERRORS:
-        return None
+    return _open(
+        path,
+        MAX_MASK_BYTES if max_bytes is None else max_bytes,
+        MAX_MASK_PIXELS if max_pixels is None else max_pixels,
+        None, None, False,
+    )
 
 
 def read_mask(
@@ -56,16 +72,9 @@ def read_mask(
     max_pixels: int | None = None,
 ) -> np.ndarray | None:
     """The mask as a 2-D array, or None when it is not a usable mask (of ``width`` x ``height``)."""
-    max_bytes = MAX_MASK_BYTES if max_bytes is None else max_bytes
-    max_pixels = MAX_MASK_PIXELS if max_pixels is None else max_pixels
-    try:
-        if Path(path).stat().st_size > max_bytes:
-            return None
-        with Image.open(path, formats=["PNG"]) as image:
-            if not _header_ok(image, max_pixels):
-                return None
-            if width is not None and height is not None and image.size != (width, height):
-                return None
-            return np.asarray(image)
-    except _ERRORS:
-        return None
+    return _open(
+        path,
+        MAX_MASK_BYTES if max_bytes is None else max_bytes,
+        MAX_MASK_PIXELS if max_pixels is None else max_pixels,
+        width, height, True,
+    )

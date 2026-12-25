@@ -80,7 +80,6 @@ MAX_FILE_BYTES = 16 * 1024 * 1024
 # Pairs of near-identical hashes the grouping examines before it stops and says the count is a lower bound.
 MAX_GROUP_EDGES = 5_000_000
 _TILE_COLUMNS = 2048
-# Masks are 1-bit, grayscale or palette PNGs; anything else (RGB, CMYK, 16-bit) is not a mask this check decodes.
 
 _LABEL_FILE = re.compile(r"^(\d{6})\.txt$")
 _MASK_FILE = re.compile(r"^(\d{6})_obj(\d+)\.png$")
