@@ -202,7 +202,8 @@ def parse_prediction_line(
 
     At most 64 KiB. Refused: not UTF-8 JSON, a NaN or Infinity, a duplicate key, an image that is not in
     ``expected_images`` or is already in ``seen``, a size outside 1..16384 or a bool where a number belongs, more
-    than ``max_detections`` detections, and any detection ``parse_detection`` refuses (boxes here need an area).
+    than ``max_detections`` detections, and any detection ``parse_detection`` refuses (a box with x1 > x2 or y1 > y2 is
+    malformed). A detection whose box has no area once rounded to 4 decimals is dropped, not refused.
     """
     data = raw if isinstance(raw, (bytes, bytearray)) else str(raw).encode("utf-8", "surrogatepass")
     if len(data) > MAX_LINE_BYTES:
@@ -222,9 +223,11 @@ def parse_prediction_line(
     found = value["detections"]
     if width is None or height is None or not isinstance(found, list) or len(found) > max_detections:
         return None
-    detections = [parse_detection(d, class_count, polygon, strict_box=True) for d in found]
-    if any(d is None for d in detections):
+    parsed = [parse_detection(d, class_count, polygon) for d in found]
+    if any(d is None for d in parsed):
         return None
+    # A box that rounds to no area cannot be drawn or matched: the detection is dropped, the line is kept.
+    detections = [d for d in parsed if d["box"][0] < d["box"][2] and d["box"][1] < d["box"][3]]
     return {"image": image, "width": width, "height": height, "detections": detections}
 
 

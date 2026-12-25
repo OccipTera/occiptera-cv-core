@@ -297,7 +297,10 @@ def large(shared, with_matrix):
     classes = [{"name": n, "inModel": True, "inVersion": True} for n in names]
     doc = good()
     doc["classes"] = classes
-    doc["perClass"] = []
+    doc["perClass"] = [
+        {"classId": i, "objects": 1, "frames": 1, "precision": 0.5, "recall": 0.5, "map50": 0.5, "map5095": 0.5}
+        for i in range(shared)
+    ]
     doc["unmatched"] = {"modelOnly": [], "versionOnly": []}
     doc["worst"] = []
     doc["errorFrames"] = []
@@ -397,9 +400,9 @@ def test_a_wrong_class_is_tagged_on_both_sides():
 def test_100_boxes_per_side_and_24_frames_are_fine_and_25_is_not():
     many = worst(truths=[box(0)] * 100, predictions=[box(0, "found", confidence=0.5)] * 100)
     assert parse(edit(lambda d: d.update(worst=[many]))) is not None
-    rows = [worst(index=i) for i in range(1, 25)]
+    rows = [worst(index=i, frame=i) for i in range(1, 25)]
     assert len(parse(edit(lambda d: d.update(worst=rows))) ["worst"]) == 24
-    assert parse(edit(lambda d: d.update(worst=rows + [worst(index=1)]))) is None
+    assert parse(edit(lambda d: d.update(worst=rows + [worst(index=1, frame=99)]))) is None
 
 
 def test_a_repeated_worst_index_is_refused():
@@ -428,3 +431,27 @@ def test_5000_error_frames_are_fine_and_5001_is_not():
 
 def test_more_error_frames_than_frames_evaluated_is_refused():
     assert parse(edit(lambda d: d.update(frames={"evaluated": 1, "inSplit": 1, "sampled": False}))) is None
+
+
+def test_worst_indexes_must_run_from_one_without_gaps():
+    assert parse(edit(lambda d: d.update(worst=[worst(2)]))) is None
+    assert parse(edit(lambda d: d.update(worst=[worst(1), worst(3, frame=18)]))) is None
+    assert parse(edit(lambda d: d.update(worst=[worst(2), worst(1, frame=18)]))) is not None
+
+
+def test_worst_frames_must_be_distinct_frames():
+    assert parse(edit(lambda d: d.update(worst=[worst(1), worst(2)]))) is None
+
+
+def test_per_class_needs_exactly_one_row_per_shared_class():
+    assert parse(edit(lambda d: d.update(perClass=d["perClass"][:1]))) is None
+    assert parse(edit(lambda d: d.update(perClass=[]))) is None
+    assert parse(edit(lambda d: d.update(perClass=d["perClass"][::-1]))) is not None
+
+
+@pytest.mark.parametrize("change", [
+    lambda d: d.update(version=1.0), lambda d: d.update(version=True), lambda d: d.update(version="1"),
+    lambda d: d.update(type=["evaluation"]), lambda d: d.update(type=None),
+])
+def test_version_and_type_are_compared_strictly(change):
+    assert parse(edit(change)) is None

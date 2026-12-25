@@ -164,7 +164,8 @@ def _count(row: dict[str, Any], key: str) -> int | None:
 
 
 def _parse_per_class(raw: Any, classes: list[dict[str, Any]]) -> list[dict[str, Any]] | None:
-    if not isinstance(raw, list) or len(raw) > len(classes):
+    shared = set(_shared(classes))
+    if not isinstance(raw, list) or len(raw) != len(shared):
         return None
     out: list[dict[str, Any]] = []
     seen: set[int] = set()
@@ -180,7 +181,7 @@ def _parse_per_class(raw: Any, classes: list[dict[str, Any]]) -> list[dict[str, 
         if objects is None or frames is None or any(v is None for v in scores.values()):
             return None
         out.append({"classId": class_id, "objects": objects, "frames": frames, **scores})
-    return out
+    return out if seen == shared else None
 
 
 def _parse_unmatched(raw: Any, classes: list[dict[str, Any]]) -> dict[str, Any] | None:
@@ -283,6 +284,7 @@ def _parse_worst(raw: Any, classes: list[dict[str, Any]]) -> list[dict[str, Any]
         return None
     out = []
     seen: set[int] = set()
+    seen_frames: set[int] = set()
     for row in raw:
         if not _keys(row, {"index", "frame", "width", "height", "misses", "falseAlarms", "truths", "predictions"}):
             return None
@@ -294,12 +296,15 @@ def _parse_worst(raw: Any, classes: list[dict[str, Any]]) -> list[dict[str, Any]
         predictions = _parse_boxes(row["predictions"], classes, PREDICTION_OUTCOMES, True)
         if None in (index, frame, width, height, misses, alarms, truths, predictions) or index in seen:
             return None
+        if frame in seen_frames:
+            return None
         seen.add(index)
+        seen_frames.add(frame)
         out.append({
             "index": index, "frame": frame, "width": width, "height": height, "misses": misses, "falseAlarms": alarms,
             "truths": truths, "predictions": predictions,
         })
-    return out
+    return out if seen == set(range(1, len(out) + 1)) else None
 
 
 def _parse_error_frames(raw: Any, evaluated: int) -> list[list[int]] | None:
@@ -343,9 +348,11 @@ def parse_evaluation_document(raw: bytes, expected: ExpectedEvaluation) -> dict[
         "type", "version", "scorerVersion", "evaluationId", "split", "classes", "frames", "settings", "metrics",
         "perClass", "unmatched", "confusion", "worst", "errorFrames",
     }
-    if not _keys(doc, keys) or doc["type"] != EVALUATION or doc["evaluationId"] != expected.evaluation_id:
+    if not _keys(doc, keys) or not isinstance(doc["type"], str) or doc["type"] != EVALUATION:
         return None
-    if isinstance(doc["version"], bool) or doc["version"] != DOCUMENT_VERSION or doc["split"] != expected.split:
+    if doc["evaluationId"] != expected.evaluation_id or doc["split"] != expected.split:
+        return None
+    if _whole(doc["version"], DOCUMENT_VERSION, DOCUMENT_VERSION) is None:
         return None
     scorer = _whole(doc["scorerVersion"], 1, _MAX_COUNT)
     classes = _parse_classes(doc["classes"], expected)

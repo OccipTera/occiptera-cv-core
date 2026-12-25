@@ -143,7 +143,7 @@ def test_a_good_line():
 @pytest.mark.parametrize("raw", [
     "", "not json", "[]", "null", "5", '{"image": "000001.jpg"}', line(image="other.jpg"), line(image=3), line(width=0),
     line(height=16385), line(width=True), line(width=1.5), line(width="5"), line(detections="x"), line(detections=None),
-    line(detections=[detection(classId=3)]), line(detections=[detection(box=[0.1, 0.1, 0.1, 0.5])]),
+    line(detections=[detection(classId=3)]),
     line(detections=[detection(box=[0.5, 0.1, 0.1, 0.5])]), line(detections=[detection(box=[0.1, 0.1, 1.2, 0.5])]),
     line(detections=[detection(polygon=[[0.1, 0.1]] * 3)]),
     line().replace("0.9", "NaN"), line().replace("0.9", "Infinity"), line().replace("0.9", "-Infinity"),
@@ -153,6 +153,16 @@ def test_a_good_line():
 ], ids=lambda _raw: f"case-{next(_CASES)}")
 def test_a_bad_line_is_refused(raw):
     assert parse(raw) is None
+
+
+def test_a_box_with_no_area_after_rounding_is_dropped_not_refused():
+    flat = detection(box=[0.1, 0.1, 0.1, 0.5])
+    nearly = detection(box=[0.10001, 0.2, 0.10004, 0.6])
+    good = detection()
+    got = parse(line(detections=[flat, good, nearly, detection(box=[0.1, 0.5, 0.4, 0.5])]))
+    assert got["detections"] == [{"classId": 0, "confidence": 0.9, "box": [0.1, 0.2, 0.5, 0.6]}]
+    assert parse(line(detections=[flat]))["detections"] == []
+    assert parse(line(detections=[flat, detection(box=[0.5, 0.1, 0.1, 0.5])])) is None
 
 
 def test_a_boolean_confidence_is_refused():
