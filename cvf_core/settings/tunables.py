@@ -108,6 +108,12 @@ TUNABLES: tuple[Tunable, ...] = (
     Tunable("staging_transfer_concurrency", "STAGING_TRANSFER_CONCURRENCY", "int", 16,
             "Blob transfers the staging area (stage_prefix, publish_directory) runs side by side. "
             "The transfers wait on storage, not the CPU, so more is faster until the storage account throttles.", 1, 64, "api,worker"),
+    Tunable("staging_dataset_max_bytes", "STAGING_DATASET_MAX_BYTES", "int", 2 * 1024**3,
+            "Most bytes the API stages for one dataset; a larger dataset is refused before anything is downloaded. "
+            "It limits what the API stages locally, not what the workers read. 0 means no limit.", 0, 1024**4, "api"),
+    Tunable("staging_dataset_max_files", "STAGING_DATASET_MAX_FILES", "int", 20000,
+            "Most files the API stages for one dataset; a larger dataset is refused before anything is downloaded. "
+            "It limits what the API stages locally, not what the workers read. 0 means no limit.", 0, 10_000_000, "api"),
     Tunable("dispatch_reconcile_interval_seconds", "DISPATCH_RECONCILE_INTERVAL_SECONDS", "int", 60,
             "How often the reconciler repairs expired leases and lost messages. 0 disables it.", 0, 3600, "api"),
     Tunable("job_requests_container", "JOB_REQUESTS_CONTAINER", "str", "job-requests",
