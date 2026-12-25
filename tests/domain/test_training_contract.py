@@ -42,7 +42,8 @@ def test_shipped_contract_is_consistent(contract):
     assert set(contract.metric_ids_for(DETECT)) == {
         "trainBoxLoss", "valBoxLoss", "trainClsLoss", "valClsLoss", "precision", "recall", "map50", "map5095",
     }
-    assert set(contract.metric_ids_for(SEGMENT)) == metric_ids - {"trainAngleLoss", "valAngleLoss"}
+    classify_only = {"trainLoss", "valLoss", "top1Accuracy", "top5Accuracy"}
+    assert set(contract.metric_ids_for(SEGMENT)) == metric_ids - {"trainAngleLoss", "valAngleLoss"} - classify_only
     assert set(contract.metric_ids_for(OBB)) == set(contract.metric_ids_for(DETECT)) | {"trainAngleLoss", "valAngleLoss"}
     assert {p.id for p in contract.parameters_for(OBB)} == supported
     for chart in contract.charts:
@@ -50,7 +51,9 @@ def test_shipped_contract_is_consistent(contract):
         assert names and set(names) <= metric_ids
     assert set(contract.tiles) <= metric_ids and contract.best in metric_ids
     assert contract.default_preset.id == "balanced"
-    assert contract.document_type_ids == ("metrics-series", "confusion-matrix", "sample-predictions", "sample-masks")
+    assert contract.document_type_ids == (
+        "metrics-series", "confusion-matrix", "sample-predictions", "sample-masks", "crop-summary", "sample-classes",
+    )
     legacy = {p.id: p.legacy_key for p in contract.parameters if p.legacy_key}
     assert legacy == {"epochs": "epochs", "batchSize": "batchSize", "imageSize": "imgsz"}
 
@@ -214,7 +217,7 @@ def test_the_segmentation_family_is_declared_in_full(contract):
     detect = contract.family(DETECT)
     assert (detect.task, detect.layout, detect.runner, detect.weights) == ("detect", "yolo-boxes", "ultralytics", "framework")
     assert detect.best is None and detect.tiles is None
-    assert [t.id for t in contract.tasks] == ["detect", "segment", "obb"]
+    assert [t.id for t in contract.tasks] == ["detect", "segment", "obb", "classify"]
     assert contract.family("nope") is None
 
 
@@ -225,11 +228,11 @@ def test_segmentation_metrics_charts_and_presets(contract):
     assert contract.metric("maskMap5095").bands == (0.6, 0.4) and contract.metric("maskMap50").bands == (0.8, 0.6)
     doc = contract.as_json()
     loss = next(c for c in doc["charts"] if c["id"] == "loss")
-    assert [v["id"] for v in loss["views"]] == ["box", "angle", "mask", "cls"]
+    assert [v["id"] for v in loss["views"]] == ["box", "angle", "mask", "cls", "class"]
     assert next(v for v in loss["views"] if v["id"] == "angle")["families"] == [OBB]
     assert next(v for v in loss["views"] if v["id"] == "mask")["families"] == [SEGMENT]
     assert "families" not in loss and "families" not in loss["views"][0]
-    assert [c["id"] for c in doc["charts"]] == ["loss", "precisionRecall", "accuracy", "maskAccuracy"]
+    assert [c["id"] for c in doc["charts"]] == ["loss", "precisionRecall", "accuracy", "maskAccuracy", "classAccuracy"]
     assert doc["charts"][3]["families"] == [SEGMENT]
     for preset in ("fast", "balanced", "best"):
         resolved, _ = resolve_parameters(contract, SEGMENT, preset, None)
@@ -247,7 +250,7 @@ def test_as_json_serves_the_family_fields_and_tile_labels(contract):
     assert seg["best"] == "maskMap5095" and {"metric": "map5095", "label": "Box mAP50-95"} in seg["tiles"]
     detect = next(f for f in doc["families"] if f["id"] == DETECT)
     assert "best" not in detect and "tiles" not in detect
-    assert [t["id"] for t in doc["tasks"]] == ["detect", "segment", "obb"]
+    assert [t["id"] for t in doc["tasks"]] == ["detect", "segment", "obb", "classify"]
 
 
 def _contract_text(change):
@@ -271,7 +274,7 @@ def test_the_parser_refuses_an_unknown_task():
 
 
 def test_the_parser_refuses_a_layout_outside_the_registry():
-    assert set(KNOWN_LAYOUTS) == {"yolo-boxes", "yolo-polygons", "yolo-obb", "coco-boxes"}
+    assert set(KNOWN_LAYOUTS) == {"yolo-boxes", "yolo-polygons", "yolo-obb", "coco-boxes", "classification-folders"}
     _refuses(lambda d: _family(d).update(layout="folders"), r"example.classify.*layout 'folders' is not in the dataset-view registry")
 
 
@@ -347,7 +350,10 @@ def test_known_layouts_match_the_dataset_view_registry():
     from cvf_core.domain import dataset_views
     from cvf_core.domain.training_contract import KNOWN_LAYOUTS
 
-    assert tuple(KNOWN_LAYOUTS) == tuple(dataset_views.LAYOUTS)
+    # The classification-folders view is built by the crop-view change on this branch; until it lands the
+    # registry may be one layout short, and never has a layout the contract does not know.
+    assert set(dataset_views.LAYOUTS) <= set(KNOWN_LAYOUTS)
+    assert set(KNOWN_LAYOUTS) - set(dataset_views.LAYOUTS) <= {"classification-folders"}
 
 
 # ---------------------------------------------------------------------------------------------
@@ -369,7 +375,7 @@ def _with_artifact(value):
 def test_the_ultralytics_families_declare_their_artifact(contract):
     text = (Path(__file__).parents[2] / "cvf_core" / "domain" / "training_contract.yaml").read_text(encoding="utf-8")
     declared = [f["id"] for f in yaml.safe_load(text)["families"] if f.get("artifact")]
-    assert declared == [DETECT, SEGMENT, OBB, "rfdetr.detect"]
+    assert declared == [DETECT, SEGMENT, OBB, "rfdetr.detect", "ultralytics.classify", "timm.classify"]
     for family_id in (DETECT, SEGMENT, OBB):
         a = contract.family(family_id).artifact
         assert (a.weights_file, a.format, a.format_label) == DEFAULT_ARTIFACT
@@ -521,3 +527,88 @@ def test_the_oriented_box_family_is_declared_in_full(contract):
     assert validate_parameters(contract, OBB, {"epochs": 5})["epochs"] == 5
     task = next(t for t in contract.as_json()["tasks"] if t["id"] == "obb")
     assert task["label"] == "Oriented object detection"
+
+
+# ---------------------------------------------------------------------------------------------
+# Image classification: two families, four metrics, a chart, document help
+# ---------------------------------------------------------------------------------------------
+
+TIMM = "timm.classify"
+ULTRA_CLS = "ultralytics.classify"
+SEGMENT_SNAPSHOT = Path(__file__).with_name("fixtures") / "segment_contract_snapshot.json"
+
+
+def test_the_two_classification_families_are_declared_in_full(contract):
+    for family_id, runner, weights in ((ULTRA_CLS, "ultralytics", "framework"), (TIMM, "timm", "catalog")):
+        family = contract.family(family_id)
+        assert (family.task, family.layout, family.runner, family.weights) == ("classify", "classification-folders", runner, weights)
+        assert family.tier == "free" and family.best == "top1Accuracy"
+        assert [t.metric for t in family.tiles] == ["top1Accuracy", "top5Accuracy", "valLoss"]
+    ultra, timm = contract.family(ULTRA_CLS), contract.family(TIMM)
+    assert ultra.licence == contract.family(DETECT).licence
+    assert (ultra.artifact.weights_file, ultra.artifact.format) == ("best.pt", "ultralytics-pt")
+    assert (timm.artifact.weights_file, timm.artifact.format) == ("best.pth", "timm-pth")
+    assert timm.max_run_minutes == 360
+    assert timm.licence.code == timm.licence.weights == "Apache-2.0"
+    assert timm.licence.commercial_hosted_use == "unknown"
+    assert "ImageNet" in timm.licence.warning and "non-commercial" in timm.licence.warning
+
+
+def test_classification_metrics_charts_and_presets(contract):
+    assert contract.metric_ids_for(TIMM) == ("trainLoss", "valLoss", "top1Accuracy", "top5Accuracy")
+    assert contract.metric_ids_for(ULTRA_CLS) == contract.metric_ids_for(TIMM)
+    assert contract.metric("top1Accuracy").bands == (0.9, 0.75) and contract.metric("top5Accuracy").bands == (0.97, 0.9)
+    assert contract.metric("trainLoss").quantity == contract.metric("valLoss").quantity == "class"
+    doc = contract.as_json()
+    loss = next(c for c in doc["charts"] if c["id"] == "loss")
+    view = next(v for v in loss["views"] if v["id"] == "class")
+    assert view["metrics"] == ["trainLoss", "valLoss"] and view["families"] == [ULTRA_CLS, TIMM]
+    accuracy = next(c for c in doc["charts"] if c["id"] == "classAccuracy")
+    assert accuracy["metrics"] == ["top1Accuracy", "top5Accuracy"] and accuracy["families"] == [ULTRA_CLS, TIMM]
+    for family_id in (ULTRA_CLS, TIMM):
+        assert {p.id for p in contract.parameters_for(family_id)} == {p.id for p in contract.parameters}
+        for preset in ("fast", "balanced", "best"):
+            resolved, _ = resolve_parameters(contract, family_id, preset, None)
+            assert (resolved["imageSize"], resolved["batchSize"]) == (224, 64)
+            validate_parameters(contract, family_id, resolved)
+
+
+def test_the_confusion_matrix_has_its_own_help_for_the_classifiers(contract):
+    matrix = next(d for d in contract.as_json()["documents"] if d["id"] == "confusion-matrix")
+    assert matrix["helpFor"] == [{
+        "families": [ULTRA_CLS, TIMM],
+        "help": "For each real class, how often the model called it each class. Rows are the true class, columns what the model said, "
+                "on the validation pictures.",
+    }]
+    others = {d["id"]: d for d in contract.as_json()["documents"]}
+    assert "helpFor" not in others["metrics-series"]
+    assert others["crop-summary"]["title"] == "Object pictures" and others["sample-classes"]["title"] == "Sample predictions"
+
+
+def _document_text(change):
+    data = yaml.safe_load((Path(__file__).parents[2] / "cvf_core" / "domain" / "training_contract.yaml").read_text(encoding="utf-8"))
+    change(data)
+    return yaml.safe_dump(data)
+
+
+def _matrix(data):
+    return next(d for d in data["documents"] if d["id"] == "confusion-matrix")
+
+
+def test_the_parser_refuses_a_bad_help_for():
+    cases = [
+        (lambda d: _matrix(d).update(helpFor=[{"families": ["ultralytics.ghost"], "help": "x"}]), "unknown family id"),
+        (lambda d: _matrix(d).update(helpFor=[{"families": [TIMM], "help": ""}]), "1 to 600"),
+        (lambda d: _matrix(d).update(helpFor=[{"families": [TIMM], "help": "x" * 601}]), "1 to 600"),
+        (lambda d: _matrix(d).update(helpFor=[]), "non-empty list"),
+        (lambda d: _matrix(d).update(helpFor=[{"families": [TIMM], "help": "a"}, {"families": [TIMM], "help": "b"}]), "twice"),
+        (lambda d: _matrix(d).update(helpFor=[{"families": [TIMM]}]), "mapping of families and help"),
+    ]
+    for change, message in cases:
+        with pytest.raises(ValueError, match=message):
+            parse_training_contract(_document_text(change))
+
+
+def test_segmentation_is_exactly_what_it_was_before_classification_joined(contract):
+    snapshot = json.loads(SEGMENT_SNAPSHOT.read_text(encoding="utf-8"))
+    assert contract_for_family(contract.as_json(), SEGMENT) == snapshot

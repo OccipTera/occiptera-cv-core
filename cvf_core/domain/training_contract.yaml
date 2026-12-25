@@ -13,6 +13,9 @@
 # 'best' and 'tiles' are optional per family and replace the global ones below; a tile is a metric id or
 # {metric, label} (the label replaces the metric's own on that tile).
 #
+# A document type may carry 'helpFor': [{families: [...], help: ...}], a help text that replaces its own for
+# those families (1 to 600 characters each).
+#
 # 'artifact' (optional) says how the family's trained weights are stored in a model package: weightsFile (the
 # name inside the package, weights/<weightsFile>), format (an id) and formatLabel (plain text). Missing reads as
 # the Ultralytics .pt file.
@@ -38,6 +41,9 @@ tasks:
   - id: obb
     label: Oriented object detection
     help: Finds the objects you labelled and fits a rotated box around each, so long or tilted objects are boxed tightly.
+  - id: classify
+    label: Image classification
+    help: Names the kind of each object you labelled, from a picture cut around it.
 
 families:
   - id: ultralytics.detect
@@ -152,6 +158,58 @@ families:
       texts: [Apache-2.0]
       source: https://github.com/roboflow/rf-detr#license
       checkedOn: 2026-12-22
+  - id: ultralytics.classify
+    label: Image classification (YOLO)
+    help: Names the kind of each object you labelled, from a picture cut around it.
+    task: classify
+    layout: classification-folders
+    runner: ultralytics
+    weights: framework
+    artifact:
+      weightsFile: best.pt
+      format: ultralytics-pt
+      formatLabel: PyTorch weights (Ultralytics)
+    tier: free
+    licence:
+      code: AGPL-3.0-only
+      weights: AGPL-3.0-only
+      commercialHostedUse: needs-agreement
+      obligations: [include-licence-text, keep-notices, share-source-over-network, same-licence, state-changes]
+      texts: [AGPL-3.0-only]
+      source: https://www.ultralytics.com/licensing
+      checkedOn: 2026-12-21
+      warning: >-
+        A model trained with this family is covered by AGPL-3.0. If you offer it to others, including through an app
+        or an API, you must share the complete source code of that service under AGPL-3.0, or hold an Enterprise
+        Licence from Ultralytics.
+    best: top1Accuracy
+    tiles: [top1Accuracy, top5Accuracy, valLoss]
+  - id: timm.classify
+    label: Image classification (timm)
+    help: Names the kind of each object you labelled, from a picture cut around it, with a pretrained backbone from the timm library.
+    task: classify
+    layout: classification-folders
+    runner: timm
+    weights: catalog
+    maxRunMinutes: 360
+    artifact:
+      weightsFile: best.pth
+      format: timm-pth
+      formatLabel: PyTorch weights (timm)
+    tier: free
+    licence:
+      code: Apache-2.0
+      weights: Apache-2.0
+      commercialHostedUse: unknown
+      obligations: [include-licence-text, keep-notices, state-changes]
+      texts: [Apache-2.0]
+      source: https://github.com/huggingface/pytorch-image-models#licenses
+      checkedOn: 2026-12-24
+      warning: >-
+        The pretrained weights were trained on ImageNet, which was released for non-commercial research only. The timm
+        author advises legal advice before using them in a commercial product.
+    best: top1Accuracy
+    tiles: [top1Accuracy, top5Accuracy, valLoss]
 
 # What a licence asks of you, in plain words. Closed: a new obligation needs code (cvf_core/domain/licences.py).
 obligations:
@@ -201,7 +259,7 @@ parameters:
     default: 50
     advanced: false
     legacyKey: epochs
-    families: [ultralytics.detect, ultralytics.segment, ultralytics.obb, rfdetr.detect]
+    families: [ultralytics.detect, ultralytics.segment, ultralytics.obb, rfdetr.detect, ultralytics.classify, timm.classify]
   - id: batchSize
     label: Batch size
     help: How many frames it studies at once. Lower it if training runs out of GPU memory.
@@ -212,7 +270,7 @@ parameters:
     default: 16
     advanced: false
     legacyKey: batchSize
-    families: [ultralytics.detect, ultralytics.segment, ultralytics.obb, rfdetr.detect]
+    families: [ultralytics.detect, ultralytics.segment, ultralytics.obb, rfdetr.detect, ultralytics.classify, timm.classify]
   - id: imageSize
     label: Image size
     help: Frames are resized to this width before training. Larger finds small objects better but is slower.
@@ -223,7 +281,7 @@ parameters:
     default: 640
     advanced: false
     legacyKey: imgsz
-    families: [ultralytics.detect, ultralytics.segment, ultralytics.obb, rfdetr.detect]
+    families: [ultralytics.detect, ultralytics.segment, ultralytics.obb, rfdetr.detect, ultralytics.classify, timm.classify]
   - id: learningRate
     label: Learning rate
     help: How big each learning step is. Automatic picks a good value for your dataset.
@@ -232,7 +290,7 @@ parameters:
     max: 0.1
     default: auto
     advanced: true
-    families: [ultralytics.detect, ultralytics.segment, ultralytics.obb, rfdetr.detect]
+    families: [ultralytics.detect, ultralytics.segment, ultralytics.obb, rfdetr.detect, ultralytics.classify, timm.classify]
   - id: augmentation
     label: Augmentation
     help: Small random changes to frames (colour, flips, zoom) so the model copes with new footage.
@@ -244,7 +302,7 @@ parameters:
       - {id: strong, label: Strong}
     default: standard
     advanced: true
-    families: [ultralytics.detect, ultralytics.segment, ultralytics.obb]
+    families: [ultralytics.detect, ultralytics.segment, ultralytics.obb, ultralytics.classify, timm.classify]
   - id: patience
     label: Early stopping
     help: Stops when accuracy has not improved for this many epochs, so a run does not waste time. 0 turns it off.
@@ -254,7 +312,7 @@ parameters:
     step: 1
     default: null
     advanced: true
-    families: [ultralytics.detect, ultralytics.segment, ultralytics.obb, rfdetr.detect]
+    families: [ultralytics.detect, ultralytics.segment, ultralytics.obb, rfdetr.detect, ultralytics.classify, timm.classify]
 
 # 'values' are neutral parameter values. 'overrides' (per family) replace some of them for one family.
 # 'relativeTime' is the run time compared with Balanced. Exactly one preset is the default.
@@ -267,6 +325,8 @@ presets:
     overrides:
       ultralytics.segment: {batchSize: 8}
       rfdetr.detect: {batchSize: 4}
+      ultralytics.classify: {imageSize: 224, batchSize: 64}
+      timm.classify: {imageSize: 224, batchSize: 64}
   - id: balanced
     label: Balanced
     help: A good result for most datasets. Today's default length.
@@ -276,6 +336,8 @@ presets:
     overrides:
       ultralytics.segment: {batchSize: 8}
       rfdetr.detect: {batchSize: 4}
+      ultralytics.classify: {imageSize: 224, batchSize: 64}
+      timm.classify: {imageSize: 224, batchSize: 64}
   - id: best
     label: Best
     help: The most thorough run, for a model you will use; stops early when it stops improving.
@@ -284,6 +346,8 @@ presets:
     overrides:
       ultralytics.segment: {batchSize: 8}
       rfdetr.detect: {batchSize: 4}
+      ultralytics.classify: {imageSize: 224, batchSize: 64}
+      timm.classify: {imageSize: 224, batchSize: 64}
 
 # One entry per per-epoch number. 'quantity' pairs a training loss with its validation loss. 'bands'
 # (good, fair) turn a score into the words Good, Fair and Needs work on a tile.
@@ -408,6 +472,36 @@ metrics:
     split: val
     quantity: angle
     families: [ultralytics.obb]
+  - id: trainLoss
+    label: Training
+    help: How wrong the model still is on the training pictures.
+    unit: loss
+    better: lower
+    split: train
+    quantity: class
+    families: [ultralytics.classify, timm.classify]
+  - id: valLoss
+    label: Validation
+    help: How wrong the model is on pictures it did not train on. Lower is better.
+    unit: loss
+    better: lower
+    split: val
+    quantity: class
+    families: [ultralytics.classify, timm.classify]
+  - id: top1Accuracy
+    label: Top-1 accuracy
+    help: Of the object pictures it did not train on, how many it names correctly.
+    unit: ratio
+    better: higher
+    bands: {good: 0.9, fair: 0.75}
+    families: [ultralytics.classify, timm.classify]
+  - id: top5Accuracy
+    label: Top-5 accuracy
+    help: How often the right class is among its five best guesses. Not recorded with five classes or fewer, where it is always 100%.
+    unit: ratio
+    better: higher
+    bands: {good: 0.97, fair: 0.9}
+    families: [ultralytics.classify, timm.classify]
 
 # The metric that picks the best epoch (a family may name its own).
 best: map5095
@@ -425,6 +519,7 @@ charts:
       - {id: angle, label: Box angle, metrics: [trainAngleLoss, valAngleLoss], families: [ultralytics.obb]}
       - {id: mask, label: Mask shape, metrics: [trainSegLoss, valSegLoss], families: [ultralytics.segment]}
       - {id: cls, label: Class name, metrics: [trainClsLoss, valClsLoss]}
+      - {id: class, label: Class, metrics: [trainLoss, valLoss], families: [ultralytics.classify, timm.classify]}
   - id: precisionRecall
     title: Precision and recall
     help: How many of its reports are real (precision) and how many real objects it finds (recall). Both should climb toward 1 and settle.
@@ -441,6 +536,12 @@ charts:
     y: [0, 1]
     metrics: [maskMap50, maskMap5095]
     families: [ultralytics.segment]
+  - id: classAccuracy
+    title: Accuracy
+    help: How often the right class is the first guess (top-1) or among the five best (top-5), after each epoch. Higher is better.
+    y: [0, 1]
+    metrics: [top1Accuracy, top5Accuracy]
+    families: [ultralytics.classify, timm.classify]
 
 # The score tiles, from the best epoch (or the latest while a run trains).
 tiles: [map50, map5095, precision, recall]
@@ -453,9 +554,18 @@ documents:
   - id: confusion-matrix
     title: Confusion matrix
     help: For each real class, how often the model called it each class. Rows are the true class, columns what the model said; "background" holds missed objects and false alarms. It counts every guess the model made, even very unsure ones (down to 0.1% confidence), so it shows many more false alarms than the Precision score, which is measured where the model does best.
+    helpFor:
+      - families: [ultralytics.classify, timm.classify]
+        help: For each real class, how often the model called it each class. Rows are the true class, columns what the model said, on the validation pictures.
   - id: sample-predictions
     title: Sample predictions
     help: Frames the model did not train on, with the boxes it is at least 25% sure of.
   - id: sample-masks
     title: Sample predictions
     help: Frames the model did not train on, with the outlines it is at least 25% sure of.
+  - id: crop-summary
+    title: Object pictures
+    help: How the pictures of each object were cut and split, and what was left out. A tracker that swapped two objects' identities can put one physical object in both splits.
+  - id: sample-classes
+    title: Sample predictions
+    help: Object pictures the model did not train on, with its three best guesses.

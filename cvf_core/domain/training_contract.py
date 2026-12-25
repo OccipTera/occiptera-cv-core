@@ -37,7 +37,7 @@ TASKS = ("detect", "segment", "obb", "classify", "pose")
 WEIGHTS_SOURCES = ("framework", "catalog")
 # The dataset layouts core can build. Kept here because dataset_views needs numpy, which the API does not
 # install; a test checks it equals dataset_views.LAYOUTS.
-KNOWN_LAYOUTS = ("yolo-boxes", "yolo-polygons", "yolo-obb", "coco-boxes")
+KNOWN_LAYOUTS = ("yolo-boxes", "yolo-polygons", "yolo-obb", "coco-boxes", "classification-folders")
 _TYPES = ("int", "float", "choice", "autoFloat")
 # The minutes a family may cap a run at: 10 to 2880 (two days).
 _MAX_RUN_MINUTES = (10, 2880)
@@ -181,10 +181,19 @@ class Chart:
 
 
 @dataclass(frozen=True)
+class DocumentHelp:
+    """A help text that replaces a document's own for the families named (``families``)."""
+
+    families: tuple[str, ...]
+    help: str
+
+
+@dataclass(frozen=True)
 class DocumentType:
     id: str
     title: str
     help: str
+    help_for: tuple[DocumentHelp, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -262,7 +271,7 @@ class TrainingContract:
             "best": self.best,
             "charts": [_chart_json(c) for c in self.charts],
             "tiles": list(self.tiles),
-            "documents": [{"id": d.id, "title": d.title, "help": d.help} for d in self.documents],
+            "documents": [_document_json(d) for d in self.documents],
             "obligations": [{"id": o.id, "label": o.label, "help": o.help} for o in self.obligations],
             "hostedUse": [{"id": h.id, "label": h.label} for h in self.hosted_use],
         }
@@ -287,6 +296,13 @@ def _family_json(f: Family) -> dict[str, Any]:
         {"format": e.format, "label": e.label, "extension": e.extension, "exporter": e.exporter, "help": e.help}
         for e in f.exports
     ]
+    return out
+
+
+def _document_json(d: DocumentType) -> dict[str, Any]:
+    out: dict[str, Any] = {"id": d.id, "title": d.title, "help": d.help}
+    if d.help_for:
+        out["helpFor"] = [{"families": list(h.families), "help": h.help} for h in d.help_for]
     return out
 
 
@@ -647,6 +663,32 @@ def _family(entry: dict[str, Any], index: int, tasks: set[str]) -> Family:
     )
 
 
+_MAX_DOCUMENT_HELP = 600
+
+
+def _document(entry: dict[str, Any], index: int, families: set[str]) -> DocumentType:
+    where = f"{_WHERE}: documents[{index}] ({entry['id']})"
+    raw = entry.get("helpFor")
+    help_for: list[DocumentHelp] = []
+    if raw is not None:
+        if not isinstance(raw, list) or not raw:
+            raise ValueError(f"{where}: 'helpFor' must be a non-empty list")
+        claimed: set[str] = set()
+        for n, row in enumerate(raw):
+            here = f"{where}: helpFor[{n}]"
+            if not isinstance(row, dict) or set(row) != {"families", "help"}:
+                raise ValueError(f"{here} must be a mapping of families and help")
+            named = _id_list(row["families"], f"{here}: 'families'", families, "family")
+            if claimed & set(named):
+                raise ValueError(f"{here}: a family is given help twice")
+            claimed |= set(named)
+            text = row["help"]
+            if not isinstance(text, str) or not 1 <= len(text.strip()) <= _MAX_DOCUMENT_HELP:
+                raise ValueError(f"{here}: 'help' must be text of 1 to {_MAX_DOCUMENT_HELP} characters")
+            help_for.append(DocumentHelp(named, text))
+    return DocumentType(entry["id"], _text(entry, "title", where), _text(entry, "help", where), tuple(help_for))
+
+
 def _vocabulary(raw: Any, section: str, closed: tuple[str, ...], with_help: bool) -> tuple[Vocabulary, ...]:
     """The optional closed vocabulary ``section``: each id is one of ``closed``, with its plain text."""
     if raw is None:
@@ -798,10 +840,7 @@ def parse_training_contract(text: str) -> TrainingContract:
     families = tuple(_family_choices(f, family_rows[i], i, by_metric) for i, f in enumerate(families))
     charts = tuple(_chart(e, i, by_metric, family_ids) for i, e in enumerate(_entries(data.get("charts"), "charts")))
     tiles = _id_list(data.get("tiles"), f"{_WHERE}: 'tiles'", set(by_metric), "metric")
-    documents = tuple(
-        DocumentType(e["id"], _text(e, "title", f"{_WHERE}: documents[{i}]"), _text(e, "help", f"{_WHERE}: documents[{i}]"))
-        for i, e in enumerate(_entries(data.get("documents"), "documents"))
-    )
+    documents = tuple(_document(e, i, family_ids) for i, e in enumerate(_entries(data.get("documents"), "documents")))
     obligations = _vocabulary(data.get("obligations"), "obligations", OBLIGATIONS, True)
     hosted_use = _vocabulary(data.get("hostedUse"), "hostedUse", HOSTED_USE, False)
     for family in families:

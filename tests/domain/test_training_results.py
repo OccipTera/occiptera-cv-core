@@ -1,5 +1,7 @@
+import copy
 import json
 
+import numpy as np
 import pytest
 
 from cvf_core.blob.keys import training_prediction_key, training_results_key
@@ -11,10 +13,12 @@ from cvf_core.domain.training_results import (
     MAX_EPOCH_POINTS,
     MAX_PREDICTIONS,
     confusion_matrix_document,
+    crop_summary_document,
     downsample,
     epoch_point,
     metrics_series_document,
     parse_result_document,
+    sample_classes_document,
     sample_masks_document,
     sample_predictions_document,
 )
@@ -65,8 +69,9 @@ def test_document_sizes():
     detect = CONTRACT.metric_ids_for("ultralytics.detect")
     assert len(_raw(_series(1000, detect))) < 200_000
     assert len(_raw(_series(80, detect))) < 15_000
-    # Segmentation and oriented boxes add eight more numbers an epoch; a full series is still far below the 2 MB limit.
-    assert len(_raw(_series(1000))) < 400_000
+    # Segmentation, oriented boxes and classification add more numbers an epoch (this is every metric at once);
+    # a full series is still far below the 2 MB limit.
+    assert len(_raw(_series(1000))) < 500_000
 
 
 def test_series_roundtrip_and_limit():
@@ -231,7 +236,9 @@ def test_prediction_key():
 
 def test_catalog_models_have_families():
     catalog = load_catalog()
-    assert {m.family for m in catalog.training_models} == {"ultralytics.detect", "ultralytics.segment", "ultralytics.obb", "rfdetr.detect"}
+    assert {m.family for m in catalog.training_models} == {
+        "ultralytics.detect", "ultralytics.segment", "ultralytics.obb", "rfdetr.detect", "ultralytics.classify", "timm.classify",
+    }
     assert catalog.training_model("yolov8n").id == "yolov8n"
     assert catalog.training_model("nope") is None
     assert catalog.training_model(None) is None
@@ -350,3 +357,184 @@ def test_the_builder_refuses_what_the_parser_would():
         sample_masks_document(["person"], [_item(1), _item(1)])
     with pytest.raises(ValueError, match="sample masks hold"):
         sample_masks_document(["person"], [])
+
+
+# ---------------------------------------------------------------------------------------------
+# Classification documents: crop-summary and sample-classes
+# ---------------------------------------------------------------------------------------------
+
+CLASSES = ["car", "bus", "truck"]
+DETAILS = {
+    "padding": 0.1, "shape": "square", "minSide": 16, "maxPerObject": 40, "splitBy": "object",
+    "perClass": [
+        {"classId": 0, "trainPictures": 120, "valPictures": 30, "trainObjects": 6, "valObjects": 2},
+        {"classId": 1, "trainPictures": 60, "valPictures": 0, "trainObjects": 3, "valObjects": 0},
+    ],
+    "skipped": {"tooSmall": 4, "degenerate": 1, "noObject": 0},
+    "thinned": 12,
+    "classesWithoutValidation": [1],
+}
+GUESSES = [{
+    "index": 1, "trueClassId": 0,
+    "top": [{"classId": 0, "confidence": 0.91234567}, {"classId": 2, "confidence": 0.05}, {"classId": 1, "confidence": 0.01}],
+}]
+
+
+def _crop(**change):
+    doc = copy.deepcopy(DETAILS)
+    doc.update(change)
+    return doc
+
+
+def test_a_crop_summary_round_trips_through_its_parser():
+    doc = crop_summary_document(CLASSES, DETAILS)
+    assert doc["type"] == "crop-summary" and doc["version"] == 1 and doc["classes"] == CLASSES
+    assert parse_result_document(CONTRACT, "crop-summary", _raw(doc)) == doc
+
+
+def test_a_crop_summary_cleans_class_names_and_accepts_numpy_numbers():
+    details = _crop(minSide=np.int64(16), padding=np.float64(0.25), thinned=np.int32(3))
+    doc = crop_summary_document([np.str_("car"), "bu\u202es\n", ""], details)
+    assert doc["classes"] == ["car", "bus", "?"] and doc["minSide"] == 16 and doc["padding"] == 0.25
+    assert type(doc["minSide"]) is int and type(doc["padding"]) is float
+    assert parse_result_document(CONTRACT, "crop-summary", _raw(doc)) == doc
+
+
+def _break(key, value):
+    return {**_crop(), key: value}
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        _break("perClass", [{**DETAILS["perClass"][0], "trainPictures": -1}]),
+        _break("perClass", [{**DETAILS["perClass"][0], "classId": 9}]),
+        _break("perClass", [DETAILS["perClass"][0], DETAILS["perClass"][0]]),
+        _break("perClass", [{**DETAILS["perClass"][0], "valObjects": 2 ** 31}]),
+        _break("perClass", [{**DETAILS["perClass"][0], "valObjects": True}]),
+        _break("shape", "circle"),
+        _break("splitBy", "frame"),
+        _break("padding", 0.51),
+        _break("padding", -0.1),
+        _break("padding", float("nan")),
+        _break("minSide", 0),
+        _break("minSide", 4097),
+        _break("maxPerObject", 0),
+        _break("maxPerObject", 100001),
+        _break("thinned", -1),
+        _break("skipped", {"tooSmall": 1, "degenerate": 0}),
+        _break("skipped", {"tooSmall": -1, "degenerate": 0, "noObject": 0}),
+        _break("classesWithoutValidation", [3]),
+        _break("classesWithoutValidation", [1, 1]),
+    ],
+)
+def test_a_crop_summary_that_breaks_a_limit_is_refused(bad):
+    with pytest.raises(ValueError):
+        crop_summary_document(CLASSES, bad)
+    raw = _raw({"type": "crop-summary", "version": 1, "classes": CLASSES, **bad})
+    assert parse_result_document(CONTRACT, "crop-summary", raw) is None
+
+
+def test_a_crop_summary_with_101_classes_or_none_is_refused():
+    with pytest.raises(ValueError):
+        crop_summary_document([f"c{i}" for i in range(101)], _crop(perClass=[], classesWithoutValidation=[]))
+    with pytest.raises(ValueError):
+        crop_summary_document([], _crop(perClass=[], classesWithoutValidation=[]))
+    assert len(crop_summary_document([f"c{i}" for i in range(100)], _crop())["classes"]) == 100
+    raw = _raw({"type": "crop-summary", "version": 1, "classes": ["x"] * 101, **_crop()})
+    assert parse_result_document(CONTRACT, "crop-summary", raw) is None
+
+
+def test_a_crop_summary_is_ignored_with_a_missing_key_or_the_wrong_type():
+    doc = crop_summary_document(CLASSES, DETAILS)
+    for key in ("padding", "perClass", "skipped", "thinned", "classesWithoutValidation", "minSide"):
+        broken = {k: v for k, v in doc.items() if k != key}
+        assert parse_result_document(CONTRACT, "crop-summary", _raw(broken)) is None
+    assert parse_result_document(CONTRACT, "sample-classes", _raw(doc)) is None
+
+
+def test_a_crop_summary_drops_unknown_keys_when_read():
+    doc = crop_summary_document(CLASSES, DETAILS)
+    assert parse_result_document(CONTRACT, "crop-summary", _raw({**doc, "extra": 1})) == doc
+
+
+def test_sample_classes_round_trip_and_round_to_four_decimals():
+    doc = sample_classes_document(CLASSES, GUESSES)
+    assert doc["items"][0]["top"][0] == {"classId": 0, "confidence": 0.9123}
+    assert parse_result_document(CONTRACT, "sample-classes", _raw(doc)) == doc
+
+
+def test_sample_classes_accept_numpy_values_and_clean_names():
+    items = [{"index": np.int64(2), "trueClassId": np.int64(1), "top": [{"classId": np.int64(1), "confidence": np.float32(0.5)}]}]
+    doc = sample_classes_document([np.str_("a"), "b\x00"], items)
+    assert doc["classes"] == ["a", "b"] and doc["items"][0]["top"][0]["confidence"] == 0.5
+    assert parse_result_document(CONTRACT, "sample-classes", _raw(doc)) == doc
+
+
+def _guess_item(**change):
+    return {**copy.deepcopy(GUESSES[0]), **change}
+
+
+@pytest.mark.parametrize(
+    "items",
+    [
+        [],
+        [_guess_item(), _guess_item()],
+        [_guess_item(index=0)],
+        [_guess_item(index=7)],
+        [_guess_item(trueClassId=3)],
+        [_guess_item(trueClassId=-1)],
+        [_guess_item(top=[])],
+        [_guess_item(top=[{"classId": 0, "confidence": 0.4}] * 4)],
+        [_guess_item(top=[{"classId": 0, "confidence": 1.5}])],
+        [_guess_item(top=[{"classId": 0, "confidence": -0.1}])],
+        [_guess_item(top=[{"classId": 0, "confidence": float("nan")}])],
+        [_guess_item(top=[{"classId": 5, "confidence": 0.4}])],
+        [_guess_item(top=[{"classId": 0}])],
+        [_guess_item(index=True)],
+        ["x"],
+    ],
+)
+def test_sample_classes_that_break_a_limit_are_refused(items):
+    with pytest.raises(ValueError):
+        sample_classes_document(CLASSES, items)
+    raw = _raw({"type": "sample-classes", "version": 1, "classes": CLASSES, "items": items})
+    assert parse_result_document(CONTRACT, "sample-classes", raw) is None
+
+
+def test_sample_classes_hold_at_most_six_items():
+    six = [_guess_item(index=i) for i in range(1, 7)]
+    assert len(sample_classes_document(CLASSES, six)["items"]) == 6
+    with pytest.raises(ValueError):
+        sample_classes_document(CLASSES, six + [_guess_item(index=7)])
+
+
+def test_the_new_documents_have_result_keys():
+    assert training_results_key("run1", "crop-summary") == "run1/results/crop-summary.json"
+    assert training_results_key("run1", "sample-classes") == "run1/results/sample-classes.json"
+
+
+# ---------------------------------------------------------------------------------------------
+# Class names must already be what safe_class_label writes
+# ---------------------------------------------------------------------------------------------
+
+UNSAFE_NAMES = ["car\u202e", "a\nb", "x" * 101, "a\x00b", "  padded ", "e\u0301"]
+
+
+def test_the_matrix_and_mask_builders_clean_class_names():
+    doc = confusion_matrix_document(["car\u202e", "a\nb", "x" * 101], [[1, 0, 0], [0, 1, 0], [0, 0, 1]])
+    assert doc["classes"] == ["car", "ab", "x" * 100]
+    assert parse_result_document(CONTRACT, "confusion-matrix", _raw(doc)) == doc
+    masks = sample_masks_document(["car\u202e"], [{"index": 1, "width": 10, "height": 10, "detections": []}])
+    assert masks["classes"] == ["car"]
+    assert parse_result_document(CONTRACT, "sample-masks", _raw(masks)) == masks
+
+
+@pytest.mark.parametrize("name", UNSAFE_NAMES)
+def test_the_parsers_refuse_names_that_are_not_clean(name):
+    matrix = {"type": "confusion-matrix", "version": 1, "classes": [name], "matrix": [[1]]}
+    masks = {"type": "sample-masks", "version": 1, "classes": [name], "items": [{"index": 1, "width": 10, "height": 10, "detections": []}]}
+    summary = {"type": "crop-summary", "version": 1, "classes": [name], **_crop(perClass=[], classesWithoutValidation=[])}
+    classes = {"type": "sample-classes", "version": 1, "classes": [name], "items": [_guess_item(top=[{"classId": 0, "confidence": 0.5}], trueClassId=0)]}
+    for kind, doc in (("confusion-matrix", matrix), ("sample-masks", masks), ("crop-summary", summary), ("sample-classes", classes)):
+        assert parse_result_document(CONTRACT, kind, _raw(doc)) is None, kind

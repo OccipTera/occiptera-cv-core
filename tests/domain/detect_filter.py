@@ -15,6 +15,15 @@ def _applies(entry: dict[str, Any], family: str) -> bool:
     return "families" not in entry or family in entry["families"]
 
 
+def _document(entry: dict[str, Any], family: str) -> dict[str, Any]:
+    """The document with the help that applies to ``family``; a ``helpFor`` aimed at other families is left out."""
+    shown = {k: v for k, v in entry.items() if k != "helpFor"}
+    for row in entry.get("helpFor", []):
+        if family in row["families"]:
+            shown["help"] = row["help"]
+    return shown
+
+
 def contract_for_family(doc: dict[str, Any], family: str) -> dict[str, Any]:
     """``doc`` is ``TrainingContract.as_json()``."""
     row = next(f for f in doc["families"] if f["id"] == family)
@@ -49,5 +58,5 @@ def contract_for_family(doc: dict[str, Any], family: str) -> dict[str, Any]:
         "best": row.get("best", doc["best"]),
         "charts": charts,
         "tiles": list(row.get("tiles", doc["tiles"])),
-        "documents": [d for d in doc["documents"] if d["id"] in ("metrics-series", "confusion-matrix", "sample-predictions")],
+        "documents": [_document(d, family) for d in doc["documents"] if d["id"] in ("metrics-series", "confusion-matrix", "sample-predictions")],
     }

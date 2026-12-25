@@ -31,7 +31,9 @@ tracking_models:
     config: configs/sam2.1/sam2.1_hiera_t.yaml
 
 # YOLO base models available for fine-tuning in the training worker image. A model of a family that takes
-# 'weights: catalog' also carries weights: {file, url, sha256} (https url, pinned digest).
+# 'weights: catalog' also carries weights: {file, url, sha256} (https url, pinned digest). The Ultralytics
+# '-cls' weights are fetched by the library and are not pinned here. A timm model pins a Hugging Face commit;
+# refresh the pins with scripts/pin_timm_weights.py.
 training_models:
   - id: yolo26n
     name: yolo26n
@@ -69,6 +71,15 @@ training_models:
   - id: yolo26m-obb
     name: yolo26m-obb
     family: ultralytics.obb
+  - id: yolo26n-cls
+    name: yolo26n-cls
+    family: ultralytics.classify
+  - id: yolo26s-cls
+    name: yolo26s-cls
+    family: ultralytics.classify
+  - id: yolo26m-cls
+    name: yolo26m-cls
+    family: ultralytics.classify
   - id: rfdetr-nano
     name: RF-DETR Nano
     family: rfdetr.detect
@@ -97,3 +108,27 @@ training_models:
       file: rf-detr-large-2026.pth
       url: https://repo.roboflow.com/rfdetr/rf-detr-large-2026.pth
       sha256: 0f4e20e19a99c0f8a62b5685f57f6c8b5c371c59081feda6752a0561a79ccf38
+  - id: timm-efficientnet-b0
+    name: EfficientNet-B0 (timm)
+    family: timm.classify
+    weights:
+      file: efficientnet_b0.ra_in1k.safetensors
+      url: https://huggingface.co/timm/efficientnet_b0.ra_in1k/resolve/1b5383e5f79cc0f7fc067e372f8f26a5fa73f26a/model.safetensors
+      sha256: d569899762ea9b1384ee07f4af64805cf8caa1c55f9253ebb1080dc40e87a2cd
+    licence: {weights: Apache-2.0, source: https://huggingface.co/timm/efficientnet_b0.ra_in1k, checkedOn: 2026-12-24}
+  - id: timm-convnext-tiny
+    name: ConvNeXt-Tiny (timm)
+    family: timm.classify
+    weights:
+      file: convnext_tiny.fb_in22k_ft_in1k.safetensors
+      url: https://huggingface.co/timm/convnext_tiny.fb_in22k_ft_in1k/resolve/bc48a87f119bae1b06418f5340bfa97ef75d4609/model.safetensors
+      sha256: 77b619e187de71bce58721689da0c009e84cc20677293d7d43105307e34d868a
+    licence: {weights: Apache-2.0, source: https://huggingface.co/timm/convnext_tiny.fb_in22k_ft_in1k, checkedOn: 2026-12-24}
+  - id: timm-vit-small
+    name: ViT-Small (timm)
+    family: timm.classify
+    weights:
+      file: vit_small_patch16_224.augreg_in21k_ft_in1k.safetensors
+      url: https://huggingface.co/timm/vit_small_patch16_224.augreg_in21k_ft_in1k/resolve/7e2c55630205e1266030f18370f4c6ed1a514b52/model.safetensors
+      sha256: 79c03c635cdfd798a364a9d8c4e5c0b7255b975ea2c9616046d4f77ab01435aa
+    licence: {weights: Apache-2.0, source: https://huggingface.co/timm/vit_small_patch16_224.augreg_in21k_ft_in1k, checkedOn: 2026-12-24}
