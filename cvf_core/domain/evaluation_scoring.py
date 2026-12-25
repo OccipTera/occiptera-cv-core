@@ -115,7 +115,10 @@ class _Frame:
         t_box: list[tuple[float, ...]] = []
         self.version_only: Counter[int] = Counter()
         for entry in data.truths:
-            class_id, box = entry
+            try:
+                class_id, box = entry
+            except (TypeError, ValueError):
+                raise ValueError("a truth must be (class id, box)") from None
             _whole(class_id, 0, 2 ** 31 - 1, "a truth class id")
             checked = _box(box)
             if class_id in version_ids:
@@ -128,7 +131,10 @@ class _Frame:
         p_box: list[tuple[float, ...]] = []
         self.model_only: Counter[int] = Counter()
         for entry in data.predictions:
-            class_id, confidence, box = entry
+            try:
+                class_id, confidence, box = entry
+            except (TypeError, ValueError):
+                raise ValueError("a prediction must be (class id, confidence, box)") from None
             _whole(class_id, 0, 2 ** 31 - 1, "a prediction class id")
             if not finite_number(confidence) or not 0 <= confidence <= 1:
                 raise ValueError("a confidence must be a number from 0 to 1")
@@ -251,7 +257,7 @@ def _tagged(frame: _Frame, chosen: float, iou_threshold: float, misses: int, ala
     ]
     predictions = [
         (int(frame.p_cls[p]), float(frame.p_conf[p]), tuple(float(v) for v in frame.p_box[p]), pred_out[i])
-        for i, p in enumerate(kept[:MAX_BOXES_PER_FRAME].tolist())
+        for i, p in sorted(enumerate(kept.tolist()), key=lambda pair: (-float(frame.p_conf[pair[1]]), pair[0]))[:MAX_BOXES_PER_FRAME]
     ]
     return {
         "frame": frame.frame, "width": frame.width, "height": frame.height, "misses": misses, "falseAlarms": alarms,
@@ -262,7 +268,12 @@ def _tagged(frame: _Frame, chosen: float, iou_threshold: float, misses: int, ala
 def score_detections(frames: Sequence[FrameData], class_map: Mapping[int, int], *, iou: float = MATCH_IOU) -> dict[str, Any]:
     """Score ``frames`` over the shared classes of ``class_map``; see the module docstring for the numbers returned.
 
-    Values are plain Python numbers, unrounded. Raises ValueError for no frames, an empty class map, an ``iou``
+    ``iou`` only drives the confusion pass and the frame errors (and the confidence-independent counts built from
+    them); average precision and F1 always use ``MATCH_IOU`` (0.5) and the thresholds in ``AP_THRESHOLDS``. The
+    confusion matrix is class-agnostic (a prediction matches the best-overlapping truth of any class), so its
+    diagonal need not equal a class's per-class recall.
+
+    Values are plain Python numbers, unrounded except the chosen ``confidence``, which is rounded to 4 decimals. Raises ValueError for no frames, an empty class map, an ``iou``
     outside (0, 1] or a bad frame (duplicate frame number, box outside 0..1, confidence outside 0..1, ...).
     """
     if not class_map:
@@ -327,7 +338,11 @@ def score_detections(frames: Sequence[FrameData], class_map: Mapping[int, int], 
             precision, recall = at(cls, candidates)
             denominator = precision + recall
             total = total + np.where(denominator > 0, 2 * precision * recall / np.where(denominator > 0, denominator, 1.0), 0.0)
-        chosen = float(candidates[int(np.argmax(total / len(scored)))])
+        mean_f1 = total / len(scored)
+        best = int(np.argmax(mean_f1))
+        # Candidates run from the highest confidence down; with no true positive anywhere the lowest keeps the most.
+        chosen = float(candidates[-1] if mean_f1[best] <= 0 else candidates[best])
+        chosen = round(chosen, 4)
     else:
         chosen = 0.0
 
@@ -396,6 +411,14 @@ def score_detections(frames: Sequence[FrameData], class_map: Mapping[int, int], 
     }
 
 
+def _check_class(entry: Any, index: int, count: int, what: str) -> None:
+    if not isinstance(entry, (list, tuple)) or not entry:
+        raise ValueError(f"{what} must be a tuple starting with its class id")
+    class_id = entry[index]
+    if isinstance(class_id, bool) or not isinstance(class_id, int) or not 0 <= class_id < count:
+        raise ValueError(f"{what} class id is not one of the {count} class names")
+
+
 def _round(value: float) -> float:
     return unit_value(min(1.0, max(0.0, float(value)))) or 0.0
 
@@ -442,6 +465,14 @@ def evaluation_document(
         raise ValueError("too many frames, or frames_in_split is not a whole number")
     if len(frames) > frames_in_split:
         raise ValueError("more frames were evaluated than the split holds")
+
+    for frame in frames:
+        if not isinstance(frame, FrameData):
+            raise ValueError("frames must be FrameData")
+        for entry in frame.truths:
+            _check_class(entry, 0, len(version_names), "a truth")
+        for entry in frame.predictions:
+            _check_class(entry, 0, len(model_names), "a prediction")
 
     scored = score_detections(frames, class_map)
     index_of = {name: i for i, name in enumerate(names)}

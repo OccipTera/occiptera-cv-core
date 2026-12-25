@@ -107,6 +107,9 @@ def reference(frames, class_map, iou_threshold=0.5):
         value = total / len(scored) if scored else 0.0
         if value > best:
             chosen, best = cand, value
+    if candidates and best <= 0:
+        chosen = candidates[-1]
+    chosen = round(chosen, 4)
     per_class = {}
     for c in shared:
         p, r = pr(c, chosen) if candidates else (0.0, 0.0)
@@ -208,7 +211,7 @@ def test_predictions_elsewhere_miss_every_truth():
     frames = [frame(0, [(0, A)], [(0, 0.9, FAR)]), frame(1, [(1, B)], [(1, 0.7, FAR)])]
     got = check(frames)
     assert got["metrics"]["map50"] == 0.0
-    assert got["errorFrames"] == [[0, 1, 1], [1, 1, 0]]  # the 0.7 box is under the chosen confidence
+    assert got["errorFrames"] == [[0, 1, 1], [1, 1, 1]]  # no true positive: the lowest confidence is chosen, so both boxes count
 
 
 def test_wrong_class_counts_as_a_miss_and_a_false_alarm():
@@ -500,3 +503,51 @@ def test_five_thousand_frames_of_a_hundred_detections_score_quickly():
     finally:
         tracemalloc.stop()
     assert peak < 1024 ** 3
+
+
+# ---- review fixes ------------------------------------------------------------------------------------------------
+
+def test_with_no_true_positive_the_lowest_confidence_is_chosen():
+    result = score_detections([frame(0, [(0, A)], [(0, 0.9, FAR), (0, 0.3, FAR)])], {0: 0})
+    assert result["confidence"] == 0.3
+
+
+def test_the_chosen_confidence_is_rounded_once_and_the_counts_use_it():
+    far2 = (0.0, 0.5, 0.1, 0.6)
+    data = [frame(0, [(0, A)], [(0, 0.123456, FAR), (0, 0.1234561, far2)])]
+    result = score_detections(data, {0: 0})
+    assert result["confidence"] == round(result["confidence"], 4) == 0.1235 or result["confidence"] == 0.1234
+    doc = make_document()
+    assert doc["settings"]["confidence"] == doc["confusion"]["confidence"]
+
+
+def test_worst_frame_predictions_are_cut_by_confidence_not_input_order():
+    from cvf_core.domain.evaluation import MAX_BOXES_PER_FRAME
+
+    boxes = [(0.0, 0.0, 0.01, 0.01 + i * 0.0001) for i in range(MAX_BOXES_PER_FRAME + 5)]
+    predictions = [(0, 0.1 + 0.0001 * i, box) for i, box in enumerate(boxes)]  # ascending confidence in input order
+    result = score_detections([frame(0, [(0, A)], predictions)], {0: 0})
+    kept = [p[1] for p in result["worst"][0]["predictions"]]
+    assert len(kept) == MAX_BOXES_PER_FRAME
+    assert kept == sorted(kept, reverse=True)
+    assert max(kept) == pytest.approx(0.1 + 0.0001 * (MAX_BOXES_PER_FRAME + 4))
+
+
+@pytest.mark.parametrize(
+    "truths, predictions",
+    [([(3, A)], []), ([(-1, A)], []), ([], [(3, 0.5, A)]), ([], [(-1, 0.5, A)])],
+)
+def test_class_ids_outside_the_name_lists_are_refused(truths, predictions):
+    with pytest.raises(ValueError):
+        make_document(frames=[frame(0, truths, predictions)])
+
+
+@pytest.mark.parametrize(
+    "truths, predictions",
+    [([(0,)], []), ([(0, A, 1)], []), ([5], []), ([], [(0, A)]), ([], [(0, 0.5, A, 1)]), ([], [None])],
+)
+def test_malformed_entries_raise_value_error(truths, predictions):
+    with pytest.raises(ValueError):
+        score_detections([frame(0, truths, predictions)], IDENTITY)
+    with pytest.raises(ValueError):
+        make_document(frames=[frame(0, truths, predictions)])
