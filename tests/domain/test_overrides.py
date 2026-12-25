@@ -45,3 +45,48 @@ def test_an_unusable_mask_has_no_box(tmp_path, monkeypatch):
     monkeypatch.setattr(mask_io, "MAX_MASK_PIXELS", 100)
     assert _mask_bbox(big) is None
     assert _mask_bbox(tmp_path / "missing.png") is None
+
+
+def _frame(tmp_path, masks):
+    """A 20x30 dataset with frame 1: ``masks`` maps object id to a mask array, or None for an unreadable file."""
+    import json
+
+    for sub in ("labels", "masks"):
+        (tmp_path / sub).mkdir()
+    lines = []
+    manifest = []
+    for object_id, mask in masks.items():
+        manifest.append({"object_id": object_id, "class_id": 0})
+        target = tmp_path / "masks" / f"000001_obj{object_id}.png"
+        if mask is None:
+            target.write_bytes(b"not a png")
+            lines.append(f"0 0.5 0.5 0.1 0.1")
+        else:
+            _write(target, mask)
+            x1, y1, x2, y2 = _old_bbox(mask)
+            lines.append(f"0 {(x1 + x2) / 60:.6f} {(y1 + y2) / 40:.6f} {(x2 - x1) / 30:.6f} {(y2 - y1) / 20:.6f}")
+    (tmp_path / "objects.json").write_text(json.dumps(manifest), encoding="utf-8")
+    (tmp_path / "labels" / "000001.txt").write_text("\n".join(lines), encoding="utf-8")
+    return tmp_path
+
+
+def _box(x, y, w, h):
+    mask = np.zeros((20, 30), np.uint8)
+    mask[y : y + h, x : x + w] = 255
+    return mask
+
+
+def test_a_frame_with_an_edit_on_an_unusable_mask_is_left_out(tmp_path):
+    from cvf_core.domain.overrides import apply_frame_overrides
+
+    dataset = _frame(tmp_path, {1: _box(2, 2, 6, 6), 2: None})
+    assert apply_frame_overrides(dataset, 1, {"2": [1, 1, 5, 5]}, 30, 20) == ""
+    assert apply_frame_overrides(dataset, 1, {"1": [1, 1, 5, 5], "2": None}, 30, 20) == ""
+
+
+def test_an_edit_on_a_usable_mask_still_applies_when_another_mask_is_unusable(tmp_path):
+    from cvf_core.domain.overrides import apply_frame_overrides
+
+    dataset = _frame(tmp_path, {1: _box(2, 2, 6, 6), 2: None})
+    text = apply_frame_overrides(dataset, 1, {"1": [10, 4, 10, 10]}, 30, 20)
+    assert text.splitlines()[0] == "0 0.500000 0.450000 0.333333 0.500000"
