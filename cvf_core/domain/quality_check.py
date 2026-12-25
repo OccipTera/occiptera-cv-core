@@ -36,6 +36,7 @@ from typing import Any
 import numpy as np
 from PIL import Image
 
+from cvf_core.domain.mask_io import read_mask
 from cvf_core.domain.overrides import MASK_FOREGROUND_THRESHOLD
 from cvf_core.settings.tunables import get_tunables
 
@@ -50,14 +51,9 @@ AREA_CHANGE_RATIO = get_tunables().qc_area_change_ratio       # >60% area change
 
 def _read_mask(path: Path) -> dict[str, Any] | None:
     """Read a mask image and compute basic stats, or ``None`` if unreadable."""
-    try:
-        with Image.open(path) as img:
-            arr = np.asarray(img)
-    except Exception:  # noqa: BLE001 - malformed/unsupported image
+    arr = read_mask(path)
+    if arr is None:
         return None
-
-    if arr.ndim != 2:
-        arr = arr[..., 0]
 
     mask = arr > MASK_FOREGROUND_THRESHOLD
     pixels = int(mask.sum())
@@ -314,9 +310,12 @@ def _rebuild_frame_label_from_masks(
             class_id = class_by_object.get(mask_object_id)
             if class_id is None:
                 continue
-            with Image.open(mask_path) as image:
-                mask = np.asarray(image) > 0
-            ys, xs = np.where(mask)
+            array = read_mask(mask_path)
+            if array is None:
+                continue
+            mask = array > 0
+            xs = np.flatnonzero(mask.any(axis=0))
+            ys = np.flatnonzero(mask.any(axis=1))
         except (OSError, ValueError, IndexError, KeyError):
             continue
         if not len(xs):

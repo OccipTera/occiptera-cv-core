@@ -48,6 +48,7 @@ from cvf_core.domain.dataset_layouts import (
     _split_frames,
     export_coco,
 )
+from cvf_core.domain.mask_io import MAX_MASK_BYTES, read_mask
 from cvf_core.domain.mask_polygons import mask_to_oriented_box, polygon_iou, trace_mask
 from cvf_core.domain.training_images import ensure_train_val_split, materialize_training_images
 from cvf_core.domain.training_prep import class_id_remap, copy_version_labels, write_training_data_yaml
@@ -58,12 +59,13 @@ LAYOUTS = ("yolo-boxes", "yolo-polygons", "yolo-obb", "coco-boxes")
 _POOL_THRESHOLD_MASKS = 500
 
 # The largest frame dimension the yolo-polygons view decodes: a manifest frame wider or taller than
-# this is refused before any mask is opened.
+# this is refused before any mask is opened. The real limit is the pixel cap (``mask_io.MAX_MASK_PIXELS``,
+# 64 million, about 8000x8000): a mask over it is unusable, so frames near this side length are not decoded.
 _MAX_FRAME_DIMENSION = 8192
 
 # The largest mask file opened. An 8192x8192 8-bit mask stored without any compression is about
 # 64 MiB, so no legitimate binary mask reaches this; Pillow reads unknown chunks whole into memory.
-_MAX_MASK_BYTES = 80 * 1024 * 1024
+_MAX_MASK_BYTES = MAX_MASK_BYTES
 
 # The box IoU a label row must reach against its mask for the frame to be kept.
 _MIN_BOX_IOU = 0.5
@@ -216,24 +218,8 @@ def _build_mask_view(version_dir: Path, data_dir: Path, shape: str) -> ViewSumma
 
 
 def _load_mask(path: Path, width: int, height: int) -> np.ndarray | None:
-    """Open one mask file, or None when it is not a usable mask of the frame's size.
-
-    The only place a mask is opened: the file's size on disk is checked before it is opened, and the
-    image size and mode before the full decode, so a file that is padded, declares an enormous size or
-    is broken never allocates a huge array. None leaves the frame out with the reason
-    ``unusable-mask``.
-    """
-    from PIL import Image
-
-    try:
-        if path.stat().st_size > _MAX_MASK_BYTES:
-            return None
-        with Image.open(path, formats=["PNG"]) as image:
-            if image.size != (width, height) or image.mode not in {"1", "L", "P"}:
-                return None
-            return np.asarray(image)
-    except (OSError, ValueError, Image.DecompressionBombError, SyntaxError):
-        return None
+    """One mask of the frame's size, or None (left out as ``unusable-mask``); see ``mask_io.read_mask``."""
+    return read_mask(path, width, height, max_bytes=_MAX_MASK_BYTES)
 
 
 def _polygon_frame_worker(args: tuple) -> tuple:
