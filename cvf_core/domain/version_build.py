@@ -20,10 +20,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from PIL import Image
-
 from cvf_core.blob import keys
 from cvf_core.domain import corrections
+from cvf_core.domain.mask_io import read_mask_size
 from cvf_core.domain.training_prep import effective_label_text
 
 _LABEL = re.compile(r"^labels/(\d{6})\.txt$")
@@ -117,8 +116,9 @@ def build_version(
                 if not (w and h):
                     first = next(iter(sorted((root / "masks").glob("*.png"))), None)
                     if first is not None:
-                        with Image.open(first) as image:
-                            size_box["size"] = w, h = image.size
+                        found = read_mask_size(first)
+                        if found:
+                            size_box["size"] = w, h = found
                 effective = effective_label_text(root, root / "labels" / f"{key}.txt", overrides, exclusions, w, h)
             if effective is None:
                 return frame, False, Counter()

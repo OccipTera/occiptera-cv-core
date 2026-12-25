@@ -31,6 +31,9 @@ import numpy as np
 from PIL import Image
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from cvf_core.domain import mask_io
+from cvf_core.domain.mask_io import read_mask, read_mask_size
+
 SCHEMA = "dataset-health"
 DOCUMENT_VERSION = 1
 
@@ -70,7 +73,7 @@ _BOX_AREA_EDGES = [float(f"{e:.6g}") for e in np.logspace(-4, 0, 13)]  # share o
 _MASK_READ_THREADS = 8
 # One mask is decoded to a byte per pixel (plus a grayscale copy). The header's size is compared to this before any decode,
 # and the threads are scaled so that all masks in flight together stay inside the budget.
-MAX_MASK_PIXELS = 64_000_000
+MAX_MASK_PIXELS = mask_io.MAX_MASK_PIXELS
 _MASK_PIXEL_BUDGET = 256_000_000
 # The version's JSON and label files are small; a bigger one is treated as unreadable instead of being read whole.
 MAX_FILE_BYTES = 16 * 1024 * 1024
@@ -78,7 +81,6 @@ MAX_FILE_BYTES = 16 * 1024 * 1024
 MAX_GROUP_EDGES = 5_000_000
 _TILE_COLUMNS = 2048
 # Masks are 1-bit, grayscale or palette PNGs; anything else (RGB, CMYK, 16-bit) is not a mask this check decodes.
-_MASK_MODES = ("1", "L", "P")
 
 _LABEL_FILE = re.compile(r"^(\d{6})\.txt$")
 _MASK_FILE = re.compile(r"^(\d{6})_obj(\d+)\.png$")
@@ -705,14 +707,11 @@ def _mask_state(path: Path, size: tuple[int, int]) -> str:
 
     The size comes from the file header and is compared before any pixel is decoded.
     """
-    try:
-        with Image.open(path, formats=["PNG"]) as image:
-            width, height = image.size
-            if image.mode not in _MASK_MODES or width * height > MAX_MASK_PIXELS or (size[0] and size[1] and (width, height) != size):
-                return "unusable"
-            pixels = int(np.count_nonzero(np.asarray(image.convert("L"))))
-    except (OSError, ValueError, Image.DecompressionBombError, Image.DecompressionBombWarning):
+    known = bool(size[0] and size[1])
+    mask = read_mask(path, size[0] if known else None, size[1] if known else None, max_pixels=MAX_MASK_PIXELS)
+    if mask is None:
         return "unusable"
+    pixels = int(np.count_nonzero(mask))
     if pixels == 0:
         return "empty"
     return "tiny" if pixels < TINY_MASK_PX else "ok"
@@ -720,12 +719,7 @@ def _mask_state(path: Path, size: tuple[int, int]) -> str:
 
 def _frame_size_from(path: Path) -> tuple[int, int]:
     """The header size of one mask, or (0, 0) when it cannot be read or is over the pixel cap."""
-    try:
-        with Image.open(path, formats=["PNG"]) as first:
-            width, height = first.size
-    except (OSError, ValueError, Image.DecompressionBombError, Image.DecompressionBombWarning):
-        return 0, 0
-    return (width, height) if width * height <= MAX_MASK_PIXELS else (0, 0)
+    return read_mask_size(path, max_pixels=MAX_MASK_PIXELS) or (0, 0)
 
 
 def _check_masks(ctx: _Ctx) -> _Result:

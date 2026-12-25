@@ -26,7 +26,8 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from PIL import Image
+
+from cvf_core.domain.mask_io import read_mask
 
 OVERRIDES_FILENAME = "box_overrides.json"
 
@@ -170,14 +171,18 @@ MASK_FOREGROUND_THRESHOLD = 0
 def _mask_bbox(mask_path: Path) -> tuple[int, int, int, int] | None:
     """Pixel bbox ``(x1, y1, x2, y2)`` (x2/y2 exclusive) of a mask PNG.
 
-    Same math as ``mask_to_bbox`` in ``workers/common.py``.
+    Same math as ``mask_to_bbox`` in ``workers/common.py``. None for an empty mask and for one that
+    ``mask_io.read_mask`` finds unusable (over the caps, not a PNG, not mode 1/L/P).
     """
-    with Image.open(mask_path) as image:
-        mask = np.asarray(image)
-    ys, xs = np.where(mask > MASK_FOREGROUND_THRESHOLD)
+    mask = read_mask(mask_path)
+    if mask is None:
+        return None
+    foreground = mask > MASK_FOREGROUND_THRESHOLD
+    xs = np.flatnonzero(foreground.any(axis=0))
     if len(xs) == 0:
         return None
-    return (int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1)
+    ys = np.flatnonzero(foreground.any(axis=1))
+    return (int(xs[0]), int(ys[0]), int(xs[-1]) + 1, int(ys[-1]) + 1)
 
 
 def _yolo_line(class_id: int, bbox: tuple[float, float, float, float], width: int, height: int) -> str:
