@@ -48,6 +48,7 @@ python -m pytest -q
 
 ## Changes
 - **0.18.0** Image classification: the `classify` task, the `ultralytics.classify` and `timm.classify` families (layout `classification-folders`), the metrics `trainLoss`, `valLoss`, `top1Accuracy` and `top5Accuracy`, the `class` loss view and the `classAccuracy` chart, `helpFor` on a document type, the `crop-summary` and `sample-classes` documents with their builders and parsers, `safe_class_label`, three `yolo26*-cls` and three `timm-*` catalogue models (the timm weights pinned to a Hub commit), and `ensure_file` limits (`max_bytes`, `deadline_seconds`, https-only redirects). All additive; detection, segmentation, oriented boxes and RF-DETR are unchanged.
+- **0.17.1** Every mask is read through one bounded reader (`cvf_core/domain/mask_io.py`), and a frame is left out of a version when none of its masks can be read.
 
 ## Release
 Bump `version` in `pyproject.toml`, merge to `main`, then push the tag `vX.Y.Z`. The release workflow checks that the tag matches the
