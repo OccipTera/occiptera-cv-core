@@ -34,8 +34,8 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from PIL import Image
 
+from cvf_core.domain.image_size import first_image_size
 from cvf_core.domain.mask_io import read_mask
 from cvf_core.domain.overrides import MASK_FOREGROUND_THRESHOLD
 from cvf_core.settings.tunables import get_tunables
@@ -402,11 +402,7 @@ def perform_quality_check(
 
     frame_size: tuple[int, int] | None = None
     if previews_dir.is_dir():
-        for preview_path in sorted(previews_dir.iterdir()):
-            if preview_path.is_file():
-                with Image.open(preview_path) as img:
-                    frame_size = (img.width, img.height)
-                break
+        frame_size = first_image_size(p for p in sorted(previews_dir.iterdir()) if p.is_file())
 
     # List the masks directory once and group by frame; passing each frame's
     # masks in (instead of re-listing the directory per frame) keeps the check

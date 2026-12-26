@@ -18,8 +18,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from PIL import Image
-
+from cvf_core.domain.image_size import first_image_size
 from cvf_core.domain.overrides import _MASK_NAME, _class_by_object, _mask_bbox
 
 INDEX_KEY = "review/index.json"
@@ -30,14 +29,7 @@ def _preview_size(dataset_dir: Path) -> tuple[int, int] | None:
     previews = dataset_dir / "previews"
     if not previews.is_dir():
         return None
-    first = next((p for p in sorted(previews.iterdir()) if p.is_file()), None)
-    if first is None:
-        return None
-    try:
-        with Image.open(first) as image:
-            return image.size
-    except (OSError, ValueError):
-        return None
+    return first_image_size(p for p in sorted(previews.iterdir()) if p.is_file())
 
 
 def build_review_index(dataset_dir: Path | str) -> dict[str, Any]:
