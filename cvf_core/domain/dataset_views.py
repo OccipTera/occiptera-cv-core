@@ -65,7 +65,7 @@ from cvf_core.domain.training_prep import (
     write_training_data_yaml,
 )
 
-LAYOUTS = ("yolo-boxes", "yolo-polygons", "yolo-obb", "coco-boxes", "classification-folders")
+LAYOUTS = ("yolo-boxes", "yolo-polygons", "yolo-obb", "coco-boxes", "coco-segmentation", "classification-folders")
 
 # Above this many masks in total, the per-frame polygon work runs in a process pool.
 _POOL_THRESHOLD_MASKS = 500
@@ -121,6 +121,7 @@ _NEEDS = {
     "yolo-polygons": frozenset({"labels", "masks"}),
     "yolo-obb": frozenset({"labels", "masks"}),
     "coco-boxes": frozenset({"labels"}),
+    "coco-segmentation": frozenset({"labels", "masks"}),
     "classification-folders": frozenset({"labels", "masks"}),
 }
 

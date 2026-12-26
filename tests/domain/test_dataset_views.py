@@ -280,7 +280,7 @@ def test_the_process_pool_path_gives_the_same_result_as_in_process(version_dir, 
 
 
 def test_layout_needs_and_the_unknown_layout_error():
-    assert LAYOUTS == ("yolo-boxes", "yolo-polygons", "yolo-obb", "coco-boxes", "classification-folders")
+    assert LAYOUTS == ("yolo-boxes", "yolo-polygons", "yolo-obb", "coco-boxes", "coco-segmentation", "classification-folders")
     assert layout_needs("yolo-boxes") == frozenset({"labels"})
     assert layout_needs("classification-folders") == frozenset({"labels", "masks"})
     assert layout_needs("yolo-polygons") == frozenset({"labels", "masks"})

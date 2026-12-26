@@ -237,3 +237,53 @@ def test_the_deadline_stops_a_drip_fed_body(tmp_path, monkeypatch):
     with pytest.raises(DownloadRefused, match="took longer than 300"):
         ensure_file(str(tmp_path / "model.pt"), URL, DIGEST, opener=lambda url, timeout=None: Drip(b""), deadline_seconds=300)
     assert list(tmp_path.iterdir()) == []
+
+
+def test_a_cached_file_with_a_wrong_digest_is_fetched_again_when_verifying(tmp_path):
+    target = tmp_path / "model.pt"
+    target.write_bytes(b"swapped on disk")
+    calls: list[str] = []
+    assert ensure_file(str(target), URL, DIGEST, opener=_opener(PAYLOAD, calls), verify_existing=True) == str(target)
+    assert calls == [URL]
+    assert file_sha256(target) == DIGEST
+
+
+def test_a_cached_file_with_the_right_digest_is_kept_when_verifying(tmp_path):
+    target = tmp_path / "model.pt"
+    target.write_bytes(PAYLOAD)
+    calls: list[str] = []
+    ensure_file(str(target), URL, DIGEST, opener=_opener(b"other", calls), verify_existing=True)
+    assert calls == []
+
+
+def test_a_cached_file_with_a_wrong_digest_is_kept_without_verifying(tmp_path):
+    target = tmp_path / "model.pt"
+    target.write_bytes(b"swapped on disk")
+    calls: list[str] = []
+    ensure_file(str(target), URL, DIGEST, opener=_opener(PAYLOAD, calls))
+    assert calls == [] and target.read_bytes() == b"swapped on disk"
+
+
+def test_a_wrong_cached_file_that_cannot_be_fetched_again_is_refused(tmp_path):
+    target = tmp_path / "model.pt"
+    target.write_bytes(b"swapped on disk")
+    with pytest.raises(DownloadRefused, match="pinned SHA-256"):
+        ensure_file(str(target), "", DIGEST, verify_existing=True)
+
+
+def test_a_failed_refetch_keeps_nothing_but_the_old_file(tmp_path):
+    target = tmp_path / "model.pt"
+    target.write_bytes(b"swapped on disk")
+    with pytest.raises(DownloadRefused):
+        ensure_file(str(target), URL, DIGEST, opener=_opener(b"tampered"), verify_existing=True)
+    assert [p.name for p in tmp_path.iterdir()] == ["model.pt"]
+
+
+def test_a_response_that_ended_at_an_http_address_is_refused(tmp_path):
+    class Ended(_Response):
+        def geturl(self):
+            return "http://example.test/model.pt"
+
+    with pytest.raises(DownloadRefused, match="not https"):
+        ensure_file(str(tmp_path / "model.pt"), URL, DIGEST, opener=lambda url, timeout=None: Ended(PAYLOAD))
+    assert list(tmp_path.iterdir()) == []
