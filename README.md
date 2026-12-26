@@ -47,6 +47,7 @@ python -m pytest -q
 ```
 
 ## Changes
+- **0.21.1** The preview reads in the quality check, the review index and training prep treat an oversized or damaged image as unreadable instead of raising (`cvf_core/domain/image_size.py`); the first readable preview gives the frame size. No contract change (#607).
 - **0.21.0** RF-DETR instance segmentation: the family `rfdetr.segment` (layout `coco-segmentation`, Apache-2.0) and six pinned Seg models (`rfdetr-seg-nano` to `rfdetr-seg-2xlarge`), each with its own licence record and a catalogue `inputSize`; `ensure_file` takes `verify_existing` (re-hash a cached file) and refuses a download that ends at a non-https address; `rfdetr.detect`'s help text no longer compares it with YOLO. Additive; the detection families are unchanged.
 - **0.20.0** Model evaluation: the `model.evaluate` job kind and its contract entries, the predictions line reader, the detection scorer and the `EvaluationDocument` v1 builder and reader. Additive; no change for callers that do not evaluate.
 - **0.19.0** `StagingArea.stage_prefix` takes optional `max_bytes` and `max_files` and raises `StagingLimitExceeded` before downloading anything; `stage_dataset` applies the new tunables `staging_dataset_max_bytes` (default 2 GiB) and `staging_dataset_max_files` (default 20000), 0 meaning no limit. Callers that pass no limits (the workers) are unchanged.
