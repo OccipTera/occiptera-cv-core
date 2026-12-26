@@ -15,6 +15,11 @@ than joining a few, so a mask that would take too long is refused instead of tra
 
 :func:`mask_to_oriented_box` fits the smallest rotated box inside the frame around the same kept parts
 (the oriented-box training layout).
+
+:func:`mask_to_parts` keeps the same kept parts but does NOT join them: one list of pixel coordinates
+per part (the COCO segmentation layout writes one ``segmentation`` list per part), and
+:func:`parts_iou` measures how well those parts reproduce the mask, like :func:`polygon_iou` measures
+the joined one.
 """
 
 from __future__ import annotations
@@ -34,17 +39,21 @@ _EPSILON_FRACTION = 0.002
 _MAX_KEPT_PARTS = 64
 # More parts than this, of any size, and tracing the contours costs too much memory: refused first.
 _MAX_TOTAL_PARTS = 4096
+# The connected-component count ``mask_to_parts`` accepts: above it the mask is a field of dots and is
+# refused before any contour is built. Higher than ``_MAX_TOTAL_PARTS`` because the parts are never
+# joined here, only simplified one by one.
+_MAX_RAW_CONTOURS = 5000
 
 
-def _has_too_many_parts(binary: np.ndarray) -> bool:
-    """Whether the 0/255 uint8 mask has more than ``_MAX_TOTAL_PARTS`` 8-connected parts.
+def _has_too_many_parts(binary: np.ndarray, limit: int = _MAX_TOTAL_PARTS) -> bool:
+    """Whether the 0/255 uint8 mask has more than ``limit`` 8-connected parts (``_MAX_TOTAL_PARTS`` by default).
 
     Cheap next to a contour trace (one label array, whatever the part count), so it runs first.
     """
     import cv2
 
     count, _ = cv2.connectedComponents(binary, connectivity=8)
-    return count - 1 > _MAX_TOTAL_PARTS  # label 0 is the background
+    return count - 1 > limit  # label 0 is the background
 
 
 def _split_parts(binary: np.ndarray) -> tuple[list[np.ndarray], list[np.ndarray]]:
@@ -71,6 +80,21 @@ def _kept_parts(binary: np.ndarray) -> tuple[list[np.ndarray], int]:
     return kept, len(kept) + len(dropped)
 
 
+def _simplified_parts(kept: list[np.ndarray]) -> list[np.ndarray]:
+    """Each part simplified to its polygon vertices, largest area first, as float pixel coordinates.
+
+    ``kept`` is sorted in place. The epsilon is the same floor and perimeter fraction the join uses, so
+    :func:`mask_to_parts` gives exactly the vertices :func:`mask_to_polygon` joins.
+    """
+    import cv2
+
+    kept.sort(key=cv2.contourArea, reverse=True)
+    return [
+        cv2.approxPolyDP(contour, max(_EPSILON_FLOOR, _EPSILON_FRACTION * cv2.arcLength(contour, True)), True).reshape(-1, 2).astype(float)
+        for contour in kept
+    ]
+
+
 def _join_parts(kept: list[np.ndarray]) -> list[tuple[float, float]]:
     """Simplify each part and join them into one closed walk in pixel coordinates.
 
@@ -80,14 +104,7 @@ def _join_parts(kept: list[np.ndarray]) -> list[tuple[float, float]]:
     part, round it, back over the same segment), so its chord cancels exactly under fillPoly and the
     shortest ones leave the fewest edge pixels.
     """
-    import cv2
-
-    kept.sort(key=cv2.contourArea, reverse=True)
-    parts = []
-    for contour in kept:
-        epsilon = max(_EPSILON_FLOOR, _EPSILON_FRACTION * cv2.arcLength(contour, True))
-        parts.append(cv2.approxPolyDP(contour, epsilon, True).reshape(-1, 2).astype(float))
-    return _walk_tree(parts)
+    return _walk_tree(_simplified_parts(kept))
 
 
 def mask_to_polygon(mask: np.ndarray, width: int, height: int) -> list[tuple[float, float]] | None:
@@ -143,6 +160,40 @@ def trace_mask(mask: np.ndarray, width: int, height: int) -> MaskTrace | None:
         parts_total=total,
         parts_kept=len(kept),
     )
+
+
+def _mask_parts_with_counts(mask: np.ndarray) -> tuple[list[list[tuple[float, float]]], int] | None:
+    """The mask's kept parts as separate point lists, with the total number of contours found, or None.
+
+    ``parts`` holds one list of ``(x, y)`` pixel coordinates per kept part, largest area first, each
+    simplified exactly as :func:`mask_to_polygon` simplifies it; a part that simplifies to fewer than
+    three points is dropped. ``total`` is the number of contours the mask had before the area filter,
+    so a caller can tell how many specks were lost. None when the mask has more than
+    ``_MAX_RAW_CONTOURS`` 8-connected parts, or when no part survives.
+    """
+    binary = (np.asarray(mask) > 0).astype(np.uint8) * 255
+    if _has_too_many_parts(binary, _MAX_RAW_CONTOURS):
+        return None
+    kept, dropped = _split_parts(binary)
+    if not kept:
+        return None
+    parts = [[(float(x), float(y)) for x, y in part] for part in _simplified_parts(kept) if len(part) >= 3]
+    if not parts:
+        return None
+    return parts, len(kept) + len(dropped)
+
+
+def mask_to_parts(mask: np.ndarray) -> list[list[tuple[float, float]]] | None:
+    """One list of ``(x, y)`` pixel coordinates per kept part of a binary full-frame mask, or None.
+
+    Unlike :func:`mask_to_polygon` the parts are NOT joined: a mask of several objects keeps one
+    polygon each, largest area first. The area filter and the simplification of each part are the same,
+    so the vertices are exactly the ones :func:`mask_to_polygon` joins; the precheck counts connected
+    components against ``_MAX_RAW_CONTOURS`` instead of ``_MAX_TOTAL_PARTS``, and there is no kept-part
+    cap because walking the parts together is what costs. None when there is no kept part.
+    """
+    found = _mask_parts_with_counts(mask)
+    return None if found is None else found[0]
 
 
 @dataclass(frozen=True)
@@ -278,6 +329,29 @@ def polygon_iou(polygon: list[tuple[float, float]], mask: np.ndarray) -> float:
         # Round, not truncate: the normalised points are rounded to 6 decimals, so truncating the
         # denormalised product can shift a coordinate by a pixel (591 -> 590) and erode small masks.
         cv2.fillPoly(filled, [np.round(pixels).astype(np.int32).reshape(-1, 1, 2)], 255)
+
+    mask_on = np.asarray(mask) > 0
+    filled_on = filled > 0
+    union = int(np.count_nonzero(mask_on | filled_on))
+    if union == 0:
+        return 0.0
+    return float(np.count_nonzero(mask_on & filled_on)) / union
+
+
+def parts_iou(parts: list[list[tuple[float, float]]], mask: np.ndarray) -> float:
+    """Intersection over union of several pixel-coordinate polygons rasterised against the mask.
+
+    Like :func:`polygon_iou`, but the points are already in pixels (no normalising): every part of
+    :func:`mask_to_parts` is filled into one array of the mask's shape and compared with the mask
+    (bool or 0/255). 0.0 when the union is empty.
+    """
+    import cv2
+
+    height, width = mask.shape[:2]
+    filled = np.zeros((height, width), np.uint8)
+    arrays = [np.round(np.asarray(part, dtype=float), 0).astype(np.int32).reshape(-1, 1, 2) for part in parts if len(part) >= 3]
+    if arrays:
+        cv2.fillPoly(filled, arrays, 255)
 
     mask_on = np.asarray(mask) > 0
     filled_on = filled > 0

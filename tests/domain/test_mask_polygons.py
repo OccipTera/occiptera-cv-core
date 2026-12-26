@@ -7,7 +7,14 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from cvf_core.domain.mask_polygons import mask_to_oriented_box, mask_to_polygon, polygon_iou, trace_mask
+from cvf_core.domain.mask_polygons import (
+    mask_to_oriented_box,
+    mask_to_parts,
+    mask_to_polygon,
+    parts_iou,
+    polygon_iou,
+    trace_mask,
+)
 
 # The eight real SAM 2 masks (1920x1080, binary 0/255) prepared for work item #286.
 SAM_FIXTURES = ["hole1", "hole2", "multi1", "multi2", "small1", "small2", "thin1", "thin2"]
@@ -472,3 +479,96 @@ def test_oriented_box_fill_counts_only_the_kept_parts():
     box = mask_to_oriented_box(mask, 100, 60)
     assert (box.parts_total, box.parts_kept) == (2, 1)
     assert box.fill == pytest.approx(1.0) and box.upright_fill == pytest.approx(1.0)
+
+
+# ---------------------------------------------------------------------------------------------
+# mask_to_parts and parts_iou: the COCO segmentation layout keeps one polygon per part.
+
+
+def _parts_of(mask: np.ndarray) -> list[list[tuple[float, float]]]:
+    parts = mask_to_parts(mask)
+    assert parts is not None
+    return parts
+
+
+def test_mask_to_parts_keeps_one_polygon_per_object_of_a_multi_part_mask():
+    parts = _parts_of(load_fixture("multi1"))
+    assert len(parts) >= 2
+    areas = [abs(_signed_area(part)) for part in parts]
+    assert areas == sorted(areas, reverse=True)  # largest part first
+    for part in parts:
+        assert len(part) >= 3  # a ring fillPoly closes on its own; the first point is not repeated
+        assert all(0.0 <= x <= 1920 and 0.0 <= y <= 1080 for x, y in part)
+
+
+def test_mask_to_parts_of_a_hole_mask_is_the_outer_part_only():
+    parts = _parts_of(load_fixture("hole1"))
+    assert len(parts) == 1  # the hole is not a part: the outer boundary is traced, as for the polygon
+    assert parts_iou(parts, load_fixture("hole1")) >= 0.85
+
+
+@pytest.mark.parametrize("name", SAM_FIXTURES)
+def test_every_sam_fixture_parts_reproduce_the_mask(name):
+    mask = load_fixture(name)
+    assert parts_iou(_parts_of(mask), mask) >= 0.85
+
+
+def test_the_mean_parts_iou_over_the_sam_fixtures_is_at_least_095():
+    ious = [parts_iou(_parts_of(load_fixture(name)), load_fixture(name)) for name in SAM_FIXTURES]
+    assert float(np.mean(ious)) >= 0.95
+
+
+def test_mask_to_parts_drops_a_speck_and_keeps_the_object():
+    mask = np.zeros((1080, 1920), np.uint8)
+    mask[100:300, 200:600] = 255
+    mask[700:703, 900:903] = 255  # 9 px, below the 16 px floor
+    parts = _parts_of(mask)
+    assert len(parts) == 1
+    assert min(x for x, _ in parts[0]) >= 200  # the speck's column is not in the kept part
+
+
+def test_mask_to_parts_of_an_empty_or_speck_only_mask_is_none():
+    assert mask_to_parts(np.zeros((1080, 1920), np.uint8)) is None
+    assert mask_to_parts(np.zeros((1080, 1920), bool)) is None
+    speck = np.zeros((1080, 1920), np.uint8)
+    speck[5:7, 5:7] = 255  # 4 px, below the 16 px floor
+    assert mask_to_parts(speck) is None
+
+
+def test_mask_to_parts_refuses_more_than_5000_components_quickly():
+    mask = np.zeros((1080, 1920), np.uint8)
+    mask[::2, ::2] = 255  # 518400 isolated single pixels
+    started = time.perf_counter()
+    assert mask_to_parts(mask) is None
+    assert time.perf_counter() - started < 5.0
+
+
+def test_mask_to_parts_accepts_exactly_5000_components_and_refuses_the_5001st():
+    def mask_with_dots(dots: int) -> np.ndarray:
+        mask = np.zeros((1080, 1920), np.uint8)
+        _rect(mask, 10, 10, 400, 400)  # one part that passes the area filter
+        rows, columns = np.divmod(np.arange(dots), 400)
+        mask[600 + 2 * rows, 2 * columns] = 255
+        return mask
+
+    assert mask_to_parts(mask_with_dots(4999)) is not None
+    assert mask_to_parts(mask_with_dots(5000)) is None
+
+
+def test_parts_iou_of_no_parts_or_of_a_disjoint_shape_is_zero():
+    mask = circle_mask(500, 540, 200)
+    assert parts_iou([], mask) == 0.0
+    assert parts_iou([[(0.0, 0.0), (10.0, 0.0), (0.0, 10.0)]], np.zeros((1080, 1920), np.uint8)) == 0.0
+
+
+def test_parts_iou_of_a_masks_own_parts_is_one():
+    mask = circle_mask(500, 540, 200) | circle_mask(1500, 540, 200)
+    assert parts_iou(_parts_of(mask), mask) == pytest.approx(1.0, abs=0.02)
+
+
+def _signed_area(part: list[tuple[float, float]]) -> float:
+    """The shoelace area of a closed polygon in pixel coordinates."""
+    total = 0.0
+    for (x1, y1), (x2, y2) in zip(part, part[1:] + part[:1]):
+        total += x1 * y2 - x2 * y1
+    return total / 2

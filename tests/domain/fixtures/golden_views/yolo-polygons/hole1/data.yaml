@@ -1,0 +1,6 @@
+path: H:\tmp\golden-hole1-yolo-polygons\view
+train: images/train
+val: images/val
+nc: 1
+names:
+  0: car
