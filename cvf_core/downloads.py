@@ -78,6 +78,7 @@ def ensure_file(
     timeout: float = 60.0,
     max_bytes: int = MAX_DOWNLOAD_BYTES,
     deadline_seconds: float = DOWNLOAD_DEADLINE_SECONDS,
+    verify_existing: bool = False,
 ) -> str:
     """Return ``path`` once the file exists, downloading it from ``url`` first when it does not.
 
@@ -87,11 +88,18 @@ def ensure_file(
 
     ``opener(url, timeout=...)`` returns the response; the default follows redirects to https addresses
     only. The download is refused (``DownloadRefused``) and the partial file removed when the body is larger
-    than ``max_bytes`` or the fetch runs past ``deadline_seconds``.
+    than ``max_bytes`` or the fetch runs past ``deadline_seconds``, and also when the response says it came
+    from an address that is not https.
+
+    A file already at ``path`` is returned as it is. With ``verify_existing`` it is hashed first and, when it
+    does not match ``sha256``, fetched again (a file that is cached but changed on disk is never trusted).
     """
     target = Path(path)
     if target.is_file():
-        return str(target)
+        if not verify_existing or not sha256 or file_sha256(target) == sha256.lower():
+            return str(target)
+        if not url:
+            raise DownloadRefused(f"Checkpoint {target.name} does not match its pinned SHA-256 and the catalogue has no download for it.")
     if not url or not sha256:
         raise DownloadRefused(f"Checkpoint {target.name} is not at {target.parent} and the catalogue has no download for it.")
     if not url.startswith("https://"):
@@ -107,6 +115,11 @@ def ensure_file(
     received = 0
     try:
         with opener(url, timeout=timeout) as response, open(temporary, "wb") as out:
+            final_url = getattr(response, "geturl", None)
+            if callable(final_url):
+                final = final_url()
+                if isinstance(final, str) and not final.lower().startswith("https://"):
+                    raise DownloadRefused(f"Refusing {target.name}: the download ended at an address that is not https.")
             declared = _declared_length(response)
             if declared is not None and declared > max_bytes:
                 raise DownloadRefused(f"{target.name} is larger than the {max_bytes} bytes a download may be; it was not fetched.")

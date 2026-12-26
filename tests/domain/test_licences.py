@@ -267,10 +267,12 @@ def test_a_licensed_family_makes_every_model_of_it_licensed(monkeypatch):
 
 def test_the_shipped_catalogue_has_no_overrides_and_effective_licence_is_the_familys(contract):
     data = yaml.safe_load(CATALOG_PATH.read_text(encoding="utf-8"))
-    assert len(data["training_models"]) == 22
-    # Only the timm models override the licence (each names its Hub card); none changes the tier.
+    assert len(data["training_models"]) == 28
+    # Only the timm models (each names its Hub card) and the RF-DETR segmentation sizes (each records its own
+    # Apache-2.0 check) override the licence; none changes the tier.
     assert {m["id"] for m in data["training_models"] if "licence" in m} == {
         "timm-efficientnet-b0", "timm-convnext-tiny", "timm-vit-small",
+        "rfdetr-seg-nano", "rfdetr-seg-small", "rfdetr-seg-medium", "rfdetr-seg-large", "rfdetr-seg-xlarge", "rfdetr-seg-2xlarge",
     }
     assert not any("tier" in m for m in data["training_models"])
     assert effective_licence("yolo26s-cls") == contract.family("ultralytics.classify").licence

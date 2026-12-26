@@ -5,19 +5,21 @@ labels with contiguous class ids, plus ``data.yaml``), ``yolo-obb`` is the orien
 ``<class> x1 y1 x2 y2 x3 y3 x4 y4``, the corners from :func:`cvf_core.domain.mask_polygons.mask_to_oriented_box`,
 with the same cross-checks but no polygon IoU; the summary's ``mean_fill`` and ``mean_upright_fill`` say how snugly the rotated and the
 upright boxes hug the masks), ``coco-boxes`` is the COCO instance layout
-(``annotations/instances_{split}.json``), and ``yolo-polygons`` is the YOLO segmentation layout: one
-row per kept mask, ``<contiguous class id> x1 y1 x2 y2 ...`` with the polygon points from
-:func:`cvf_core.domain.mask_polygons.trace_mask`.
+(``annotations/instances_{split}.json``), ``coco-segmentation`` is the COCO instance-segmentation layout
+(the same files, each annotation also carrying one ``segmentation`` list of pixel coordinates per kept
+mask part, from :func:`cvf_core.domain.mask_polygons.mask_to_parts`), and ``yolo-polygons`` is the YOLO
+segmentation layout: one row per kept mask, ``<contiguous class id> x1 y1 x2 y2 ...`` with the polygon
+points from :func:`cvf_core.domain.mask_polygons.trace_mask`.
 
-The polygon layout cross-checks every frame against its masks: a frame is kept only when every class
-it labels has exactly as many masks as label rows and each row matches a distinct mask of its class
-with box IoU >= 0.5. A frame that fails is left out (no label file) and counted in the summary's
-``left_out`` by reason: ``unusable-mask`` (a mask file is over ``_MAX_MASK_BYTES`` or cannot be opened
-as a PNG of the frame's size and an allowed mode, ``trace_mask`` returned None for one of its masks —
-including its part caps — or a polygon reproduces its mask with IoU below 0.85),
-``box-without-outline`` (a label row has no mask of its class, or none matches it within the IoU
-threshold) or ``missing-mask`` (a class's mask-file count differs from its label-row count). Frames
-with no label rows and no masks are kept as empty files.
+The three mask layouts cross-check every frame against its masks in one place (:func:`_match_frame`): a
+frame is kept only when every class it labels has exactly as many masks as label rows and each row
+matches a distinct mask of its class with box IoU >= 0.5. A frame that fails is left out (no label file,
+no ``images`` entry) and counted in the summary's ``left_out`` by reason: ``unusable-mask`` (a mask file
+is over ``_MAX_MASK_BYTES`` or cannot be opened as a PNG of the frame's size and an allowed mode, the
+layout's outline function returned None for one of its masks — including its part caps — or its outline
+reproduces its mask with IoU below 0.85), ``box-without-outline`` (a label row has no mask of its class,
+or none matches it within the IoU threshold) or ``missing-mask`` (a class's mask-file count differs from
+its label-row count). Frames with no label rows and no masks are kept as empty files.
 
 The summary also counts, over the kept frames only, the masks that lost at least one speck
 (``parts_dropped``) and the masks with more than one kept part (``multi_part``). A manifest frame
@@ -53,10 +55,17 @@ from cvf_core.domain.dataset_layouts import (
     _object_class,
     _pixels,
     _split_frames,
+    _write_json,
     export_coco,
 )
 from cvf_core.domain.mask_io import MAX_MASK_BYTES, read_mask
-from cvf_core.domain.mask_polygons import mask_to_oriented_box, polygon_iou, trace_mask
+from cvf_core.domain.mask_polygons import (
+    _mask_parts_with_counts,
+    mask_to_oriented_box,
+    parts_iou,
+    polygon_iou,
+    trace_mask,
+)
 from cvf_core.domain.training_images import ensure_train_val_split, materialize_training_images
 from cvf_core.domain.training_prep import (
     class_id_remap,
@@ -65,7 +74,7 @@ from cvf_core.domain.training_prep import (
     write_training_data_yaml,
 )
 
-LAYOUTS = ("yolo-boxes", "yolo-polygons", "yolo-obb", "coco-boxes", "classification-folders")
+LAYOUTS = ("yolo-boxes", "yolo-polygons", "yolo-obb", "coco-boxes", "coco-segmentation", "classification-folders")
 
 # Above this many masks in total, the per-frame polygon work runs in a process pool.
 _POOL_THRESHOLD_MASKS = 500
@@ -84,6 +93,11 @@ _MIN_BOX_IOU = 0.5
 
 # The polygon IoU every kept instance must reach against its mask.
 _MIN_POLYGON_IOU = 0.85
+
+# The coco-segmentation part caps: a mask with more kept parts than this, or with one part of more
+# points than this, is unusable (the frame is left out).
+_COCO_MAX_PARTS = 50
+_COCO_MAX_POINTS = 1000
 
 # The classification-folders crop rules: fixed values, recorded with the run in ``ViewSummary.details``.
 # A crop is a square centred on the label row's box, side ``round(max(w, h) * _CROP_SIDE_FACTOR)``; the area
@@ -121,6 +135,7 @@ _NEEDS = {
     "yolo-polygons": frozenset({"labels", "masks"}),
     "yolo-obb": frozenset({"labels", "masks"}),
     "coco-boxes": frozenset({"labels"}),
+    "coco-segmentation": frozenset({"labels", "masks"}),
     "classification-folders": frozenset({"labels", "masks"}),
 }
 
@@ -168,6 +183,8 @@ def build_view(layout: str, version_dir: Path, data_dir: Path) -> ViewSummary:
         return _build_mask_view(version_dir, data_dir, "polygon")
     if layout == "yolo-obb":
         return _build_mask_view(version_dir, data_dir, "obb")
+    if layout == "coco-segmentation":
+        return _build_coco_segmentation(version_dir, data_dir)
     if layout == "classification-folders":
         return _build_classification_view(version_dir, data_dir)
     return _build_coco_boxes(version_dir, data_dir)
@@ -270,6 +287,58 @@ def _load_mask(path: Path, width: int, height: int) -> np.ndarray | None:
     return read_mask(path, width, height, max_bytes=_MAX_MASK_BYTES)
 
 
+def _match_frame(version_dir: Path, frame: int, width: int, height: int, remap: dict[int, int], object_class: dict[int, int], outline_fn: Callable) -> tuple:
+    """Match one frame's label rows to its masks; module-level so a process pool can run it.
+
+    ``outline_fn(mask, width, height)`` turns one decoded mask into the outline the layout writes
+    (:func:`cvf_core.domain.mask_polygons.trace_mask`, ``mask_to_oriented_box`` or
+    :func:`_coco_outline`) and returns None for a mask the layout cannot use. Returns the plain data
+    ``(frame, kept, reason, matched)``: ``matched`` is a list of
+    ``(object_id, class_id, label_row, mask, outline)`` in object_id order, where ``class_id`` is the
+    remapped one and ``label_row`` is the version's own ``(raw_class, cx, cy, w, h)`` row that matched
+    the mask. A frame with no label rows and no masks is kept with an empty ``matched``. No mask ever
+    crosses the process boundary.
+    """
+    rows = _label_rows(version_dir, frame)
+    mask_paths = _mask_paths(version_dir, frame)
+    if not rows and not mask_paths:
+        return (frame, True, None, [])
+
+    # Trace every mask of the frame; an untraceable mask leaves the frame out.
+    masks_by_class: dict[int, list[tuple[int, np.ndarray, object]]] = {}
+    for object_id in sorted(mask_paths):
+        raw_class = object_class.get(object_id)
+        if raw_class is None:
+            continue
+        mask = _load_mask(mask_paths[object_id], width, height)
+        if mask is None:
+            return (frame, False, "unusable-mask", [])
+        outline = outline_fn(mask, width, height)
+        if outline is None:
+            return (frame, False, "unusable-mask", [])
+        masks_by_class.setdefault(remap.get(raw_class, raw_class), []).append((object_id, mask, outline))
+
+    rows_by_class: dict[int, list[tuple[int, float, float, float, float]]] = {}
+    for row in rows:
+        rows_by_class.setdefault(remap.get(row[0], row[0]), []).append(row)
+
+    matched: list[tuple[int, int, tuple, np.ndarray, object]] = []
+    for class_id in sorted(rows_by_class):
+        class_rows = rows_by_class[class_id]
+        class_masks = masks_by_class.get(class_id, [])
+        if not class_masks:
+            return (frame, False, "box-without-outline", [])
+        if len(class_masks) != len(class_rows):
+            return (frame, False, "missing-mask", [])
+        pairs = _greedy_match(class_rows, class_masks)
+        if pairs is None:
+            return (frame, False, "box-without-outline", [])
+        matched.extend((object_id, class_id, class_rows[row_index], mask, outline) for object_id, mask, outline, row_index in pairs)
+
+    matched.sort(key=lambda item: item[0])  # object_id order, like the version's own label files
+    return (frame, True, None, matched)
+
+
 def _polygon_frame_worker(args: tuple) -> tuple:
     """Build one frame's label rows from its masks; module-level so a process pool can run it.
 
@@ -283,56 +352,15 @@ def _polygon_frame_worker(args: tuple) -> tuple:
     No mask ever crosses the process boundary.
     """
     version_dir, frame, width, height, remap, object_class, shape = args
-    rows = _label_rows(version_dir, frame)
-    mask_paths = _mask_paths(version_dir, frame)
-
-    def left_out(reason: str) -> tuple:
+    outline_fn = mask_to_oriented_box if shape == "obb" else trace_mask
+    _frame, kept, reason, matched = _match_frame(version_dir, frame, width, height, remap, object_class, outline_fn)
+    if not kept:
         return (frame, False, reason, [], [], 0, 0, [])
 
-    if not rows and not mask_paths:
-        return (frame, True, None, [], [], 0, 0, [])
-
-    # Trace every mask of the frame; an untraceable mask leaves the frame out.
-    masks_by_class: dict[int, list[tuple[int, np.ndarray, object]]] = {}
-    parts: dict[int, tuple[int, int]] = {}  # object id -> (parts_total, parts_kept)
-    for object_id in sorted(mask_paths):
-        raw_class = object_class.get(object_id)
-        if raw_class is None:
-            continue
-        mask = _load_mask(mask_paths[object_id], width, height)
-        if mask is None:
-            return left_out("unusable-mask")
-        if shape == "obb":
-            outline = mask_to_oriented_box(mask, width, height)
-        else:
-            outline = trace_mask(mask, width, height)
-        if outline is None:
-            return left_out("unusable-mask")
-        parts[object_id] = (outline.parts_total, outline.parts_kept)
-        masks_by_class.setdefault(remap.get(raw_class, raw_class), []).append((object_id, mask, outline))
-
-    rows_by_class: dict[int, list[tuple[float, float, float, float]]] = {}
-    for raw_class, cx, cy, w, h in rows:
-        rows_by_class.setdefault(remap.get(raw_class, raw_class), []).append((cx, cy, w, h))
-
-    kept: list[tuple[int, int, object, np.ndarray]] = []
-    for class_id in sorted(rows_by_class):
-        class_rows = rows_by_class[class_id]
-        class_masks = masks_by_class.get(class_id, [])
-        if not class_masks:
-            return left_out("box-without-outline")
-        if len(class_masks) != len(class_rows):
-            return left_out("missing-mask")
-        matched = _greedy_match(class_rows, class_masks)
-        if matched is None:
-            return left_out("box-without-outline")
-        kept.extend((object_id, class_id, outline, mask) for object_id, mask, outline in matched)
-
-    kept.sort(key=lambda item: item[0])  # object_id order, like the version's own label files
     ious: list[float] = []
     fits: list[tuple[float, float]] = []
     lines = []
-    for _, class_id, outline, mask in kept:
+    for _object_id, class_id, _row, mask, outline in matched:
         if shape == "obb":
             points = outline.corners
             fits.append((outline.fill, outline.upright_fill))
@@ -341,44 +369,190 @@ def _polygon_frame_worker(args: tuple) -> tuple:
             ious.append(polygon_iou(points, mask))
         lines.append(f"{class_id} " + " ".join(f"{x:.6f} {y:.6f}" for x, y in points))
     if any(iou < _MIN_POLYGON_IOU for iou in ious):
-        return left_out("unusable-mask")
+        return (frame, False, "unusable-mask", [], [], 0, 0, [])
     # Counted from the masks that became rows: a mask of a class the frame does not label adds nothing.
-    row_parts = [parts[object_id] for object_id, *_ in kept]
+    row_parts = [(outline.parts_total, outline.parts_kept) for _object_id, _class_id, _row, _mask, outline in matched]
     parts_dropped = sum(total > kept_count for total, kept_count in row_parts)
-    multi_part = sum(kept_count >= 2 for _, kept_count in row_parts)
+    multi_part = sum(kept_count >= 2 for _total, kept_count in row_parts)
     return (frame, True, None, lines, ious, parts_dropped, multi_part, fits)
 
 
+@dataclass(frozen=True)
+class _CocoOutline:
+    """One mask's kept parts as separate pixel-coordinate polygons, with the mask's part counts."""
+
+    parts: list[list[tuple[float, float]]]
+    parts_total: int
+    parts_kept: int
+
+
+def _coco_outline(mask: np.ndarray, width: int, height: int) -> _CocoOutline | None:
+    """The mask's kept parts, one polygon each (the COCO segmentation layout does not join them)."""
+    found = _mask_parts_with_counts(mask)
+    return None if found is None else _CocoOutline(parts=found[0], parts_total=found[1], parts_kept=len(found[0]))
+
+
+def _coco_segmentation_frame_worker(args: tuple) -> tuple:
+    """Build one frame's COCO annotations from its masks; module-level so a process pool can run it.
+
+    ``args`` is ``(version_dir, frame, width, height, remap, object_class)``. Returns the plain data
+    ``(frame, kept, reason, annotations, ious, parts_dropped, multi_part)`` where ``annotations`` is a
+    list of ``(object_id, class_id, bbox, area, segmentation)`` in object_id order: ``bbox`` is
+    ``[x, y, w, h]`` in pixels, ``area`` the mask's pixel count and ``segmentation`` one flat list of
+    numbers per kept part. No mask ever crosses the process boundary.
+    """
+    version_dir, frame, width, height, remap, object_class = args
+    _frame, kept, reason, matched = _match_frame(version_dir, frame, width, height, remap, object_class, _coco_outline)
+    if not kept:
+        return (frame, False, reason, [], [], 0, 0)
+
+    annotations: list[tuple] = []
+    ious: list[float] = []
+    parts_dropped = 0
+    multi_part = 0
+    for _object_id, class_id, row, mask, outline in matched:
+        if len(outline.parts) > _COCO_MAX_PARTS or any(len(part) > _COCO_MAX_POINTS for part in outline.parts):
+            return (frame, False, "unusable-mask", [], [], 0, 0)
+        iou = parts_iou(outline.parts, mask)
+        if iou < _MIN_POLYGON_IOU:
+            return (frame, False, "unusable-mask", [], [], 0, 0)
+        ious.append(iou)
+        parts_dropped += outline.parts_total > outline.parts_kept
+        multi_part += outline.parts_kept >= 2
+        _cid, x, y, w, h, _area = _pixels(row, width, height)
+        annotations.append((_object_id, class_id, [x, y, w, h], int(np.count_nonzero(mask)), _flat_segmentation(outline.parts, width, height)))
+    return (frame, True, None, annotations, ious, parts_dropped, multi_part)
+
+
+def _flat_segmentation(parts: list[list[tuple[float, float]]], width: int, height: int) -> list[list[float]]:
+    """One flat ``[x1, y1, x2, y2, ...]`` list per part, each number clamped to the frame and rounded to 2 decimals."""
+    flat = []
+    for part in parts:
+        numbers: list[float] = []
+        for x, y in part:
+            numbers.append(round(min(max(float(x), 0.0), float(width)), 2))
+            numbers.append(round(min(max(float(y), 0.0), float(height)), 2))
+        flat.append(numbers)
+    return flat
+
+
+def _build_coco_segmentation(version_dir: Path, data_dir: Path) -> ViewSummary:
+    """Build the ``coco-segmentation`` view: ``annotations/instances_{split}.json`` with traced polygons.
+
+    The same frames are kept and left out as the ``yolo-polygons`` view (see :func:`_match_frame`), but
+    every mask keeps one ``segmentation`` list per part instead of one joined polygon, and the frames
+    the view leaves out are simply absent from ``images``.
+    """
+    layout = "coco-segmentation"
+    width, height = _frame_size(version_dir)
+    if width <= 0 or height <= 0:
+        raise ValueError(f"The {layout} view needs the frame size, but manifest.json has no frame width and height.")
+    if width > _MAX_FRAME_DIMENSION or height > _MAX_FRAME_DIMENSION:
+        raise ValueError(
+            f"The {layout} view refuses a frame larger than {_MAX_FRAME_DIMENSION} pixels per side, "
+            f"but manifest.json says {width}x{height}."
+        )
+    remap = class_id_remap(version_dir)
+    object_class = _object_class(version_dir)
+    frames = _version_frames(version_dir)
+
+    total_masks = sum(len(_mask_paths(version_dir, frame)) for frame in frames)
+    if total_masks > _POOL_THRESHOLD_MASKS:
+        args = [(version_dir, frame, width, height, remap, object_class) for frame in frames]
+        with ProcessPoolExecutor(max_workers=min(os.cpu_count() or 1, 8)) as pool:
+            results = list(pool.map(_coco_segmentation_frame_worker, args))
+    else:
+        results = [_coco_segmentation_frame_worker((version_dir, frame, width, height, remap, object_class)) for frame in frames]
+
+    kept_by_frame: dict[int, list] = {}
+    ious: list[float] = []
+    left_out: dict[str, int] = {}
+    parts_dropped = 0
+    multi_part = 0
+    for frame, kept, reason, frame_annotations, frame_ious, frame_parts_dropped, frame_multi_part in results:
+        if kept:
+            kept_by_frame[frame] = frame_annotations
+            ious.extend(frame_ious)
+            parts_dropped += frame_parts_dropped
+            multi_part += frame_multi_part
+        else:
+            left_out[reason] = left_out.get(reason, 0) + 1
+
+    if not kept_by_frame:
+        raise ValueError(f"No frame was kept in the {layout} view; left out: {left_out}.")
+    val_frames = _split_frames(version_dir)["val"]
+    if val_frames and not set(kept_by_frame).intersection(val_frames):
+        raise ValueError(f"Every validation frame was left out of the {layout} view; left out: {left_out}.")
+
+    names = dataset_class_names(version_dir)
+    categories = [{"id": remap[cid], "name": names[cid], "supercategory": ""} for cid in sorted(names)]
+    splits = _split_frames(version_dir)
+    for split, split_frames in splits.items():
+        images: list[dict[str, Any]] = []
+        annotations: list[dict[str, Any]] = []
+        for frame in split_frames:
+            frame_annotations = kept_by_frame.get(frame)
+            if frame_annotations is None:
+                continue
+            images.append({"id": frame, "file_name": f"images/{split}/{frame:06d}.jpg", "width": width, "height": height})
+            for _object_id, class_id, bbox, area, segmentation in frame_annotations:
+                annotations.append({
+                    "id": len(annotations) + 1,
+                    "image_id": frame,
+                    "category_id": class_id,
+                    "bbox": bbox,
+                    "area": area,
+                    "iscrowd": 0,
+                    "segmentation": segmentation,
+                })
+        _write_json(data_dir / "annotations" / f"instances_{split}.json", {
+            "images": images,
+            "categories": categories,
+            "annotations": annotations,
+        })
+
+    return ViewSummary(
+        label_files=len(kept_by_frame),
+        instances=sum(len(value) for value in kept_by_frame.values()),
+        mean_iou=(sum(ious) / len(ious)) if ious else None,
+        min_iou=min(ious) if ious else None,
+        left_out=left_out,
+        parts_dropped=parts_dropped,
+        multi_part=multi_part,
+    )
+
+
 def _greedy_match(
-    class_rows: list[tuple[float, float, float, float]],
+    class_rows: list[tuple[int, float, float, float, float]],
     class_masks: list[tuple[int, np.ndarray, object]],
-) -> list[tuple[int, np.ndarray, object]] | None:
+) -> list[tuple[int, np.ndarray, object, int]] | None:
     """Match each label row to a distinct mask by box IoU, greedily (highest IoU first).
 
-    Returns the matched ``(object_id, mask, outline)`` per row in object_id order, or ``None`` when a
-    row cannot reach the IoU threshold against any unmatched mask.
+    ``class_rows`` are the version's own ``(raw_class, cx, cy, w, h)`` rows. Returns the matched
+    ``(object_id, mask, outline, row_index)`` per row in object_id order, or ``None`` when a row
+    cannot reach the IoU threshold against any unmatched mask.
     """
     boxes = [_mask_box(mask) for _object_id, mask, _outline in class_masks]
     candidates = sorted(
-        ((_box_iou(row, box), row_index, mask_index)
+        ((_box_iou(row[1:], box), row_index, mask_index)
          for row_index, row in enumerate(class_rows)
          for mask_index, box in enumerate(boxes)),
         key=lambda item: item[0],
         reverse=True,
     )
-    matched: set[int] = set()  # mask indices
+    matched: dict[int, int] = {}  # mask index -> the row index it matched
     used_rows: set[int] = set()
     for iou, row_index, mask_index in candidates:
         if iou < _MIN_BOX_IOU:
             break
         if mask_index in matched or row_index in used_rows:
             continue
-        matched.add(mask_index)
+        matched[mask_index] = row_index
         used_rows.add(row_index)
     if len(matched) != len(class_rows):
         return None
     order = sorted(matched, key=lambda mask_index: class_masks[mask_index][0])
-    return [class_masks[mask_index] for mask_index in order]
+    return [(class_masks[mask_index][0], class_masks[mask_index][1], class_masks[mask_index][2], matched[mask_index]) for mask_index in order]
 
 
 def _mask_box(mask: np.ndarray) -> tuple[float, float, float, float]:
@@ -423,8 +597,9 @@ def materialize_view_images(
     """Cut the view's images out of the source video into ``data_dir``; returns how many were written.
 
     The YOLO layouts rebuild the flat images from the labels and then arrange the published train/val
-    split; ``coco-boxes`` cuts exactly the frames its ``annotations/instances_{split}.json`` list, in
-    one pass over the video; ``classification-folders`` cuts the square crops its ``crops.json`` plans,
+    split; ``coco-boxes`` and ``coco-segmentation`` cut exactly the frames their
+    ``annotations/instances_{split}.json`` list, in one pass over the video;
+    ``classification-folders`` cuts the square crops its ``crops.json`` plans,
     in one pass over the video, stopping past ``max_bytes`` or ``deadline_seconds`` and calling
     ``check_cancel`` per frame.
     """
@@ -435,7 +610,7 @@ def materialize_view_images(
             data_dir, source_video_path, progress,
             max_bytes=max_bytes, deadline_seconds=deadline_seconds, check_cancel=check_cancel,
         )
-    if layout == "coco-boxes":
+    if layout in ("coco-boxes", "coco-segmentation"):
         return _materialize_coco_images(data_dir, source_video_path, progress)
     written, _ = materialize_training_images(data_dir, source_video_path, progress)
     ensure_train_val_split(data_dir, data_dir / "data.yaml")

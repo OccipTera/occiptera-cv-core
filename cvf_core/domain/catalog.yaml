@@ -108,6 +108,60 @@ training_models:
       file: rf-detr-large-2026.pth
       url: https://repo.roboflow.com/rfdetr/rf-detr-large-2026.pth
       sha256: 0f4e20e19a99c0f8a62b5685f57f6c8b5c371c59081feda6752a0561a79ccf38
+  - id: rfdetr-seg-nano
+    name: RF-DETR Seg Nano
+    family: rfdetr.segment
+    weights:
+      file: rf-detr-seg-nano.pt
+      url: https://repo.roboflow.com/rfdetr/rf-detr-seg-n-ft.pth
+      sha256: a44613a4ecd6b5ba61a62002c600b0b6cb7a9da2936a45317ec4b62c635fb99b
+    licence: {code: Apache-2.0, weights: Apache-2.0, source: https://github.com/roboflow/rf-detr#license, checkedOn: 2026-12-22}
+    inputSize: 312
+  - id: rfdetr-seg-small
+    name: RF-DETR Seg Small
+    family: rfdetr.segment
+    weights:
+      file: rf-detr-seg-small.pt
+      url: https://repo.roboflow.com/rfdetr/rf-detr-seg-s-ft.pth
+      sha256: 6de3da31b2572cac214a1c76cce4a92a13966d56390ac2b3a3de9a8dc2b2bca3
+    licence: {code: Apache-2.0, weights: Apache-2.0, source: https://github.com/roboflow/rf-detr#license, checkedOn: 2026-12-22}
+    inputSize: 384
+  - id: rfdetr-seg-medium
+    name: RF-DETR Seg Medium
+    family: rfdetr.segment
+    weights:
+      file: rf-detr-seg-medium.pt
+      url: https://repo.roboflow.com/rfdetr/rf-detr-seg-m-ft.pth
+      sha256: 3ad325094735f431aee9962a8d204d68eb5bfc393d53e7e836e70998fef5ea58
+    licence: {code: Apache-2.0, weights: Apache-2.0, source: https://github.com/roboflow/rf-detr#license, checkedOn: 2026-12-22}
+    inputSize: 432
+  - id: rfdetr-seg-large
+    name: RF-DETR Seg Large
+    family: rfdetr.segment
+    weights:
+      file: rf-detr-seg-large.pt
+      url: https://repo.roboflow.com/rfdetr/rf-detr-seg-l-ft.pth
+      sha256: ca7b7c630ba22496067cc4f034c4e70c8e47fd7adcea04c3a49aa8c1755cbe6b
+    licence: {code: Apache-2.0, weights: Apache-2.0, source: https://github.com/roboflow/rf-detr#license, checkedOn: 2026-12-22}
+    inputSize: 504
+  - id: rfdetr-seg-xlarge
+    name: RF-DETR Seg XLarge
+    family: rfdetr.segment
+    weights:
+      file: rf-detr-seg-xlarge.pt
+      url: https://repo.roboflow.com/rfdetr/rf-detr-seg-xl-ft.pth
+      sha256: 77d67f2b8033fbb25e23f29c22c02a8f677b3939687e9a1a5fdde3765f33f423
+    licence: {code: Apache-2.0, weights: Apache-2.0, source: https://github.com/roboflow/rf-detr#license, checkedOn: 2026-12-22}
+    inputSize: 624
+  - id: rfdetr-seg-2xlarge
+    name: RF-DETR Seg 2XLarge
+    family: rfdetr.segment
+    weights:
+      file: rf-detr-seg-xxlarge.pt
+      url: https://repo.roboflow.com/rfdetr/rf-detr-seg-2xl-ft.pth
+      sha256: f6e06ac5ebafd3f9f6f01c55a7f53b8785a1697037063a6adeb737c4c6ce4838
+    licence: {code: Apache-2.0, weights: Apache-2.0, source: https://github.com/roboflow/rf-detr#license, checkedOn: 2026-12-22}
+    inputSize: 768
   - id: timm-efficientnet-b0
     name: EfficientNet-B0 (timm)
     family: timm.classify

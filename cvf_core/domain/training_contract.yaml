@@ -147,7 +147,7 @@ families:
         Licence from Ultralytics.
   - id: rfdetr.detect
     label: Object detection (RF-DETR)
-    help: A transformer detector that finds and boxes the objects you labelled; often more accurate than YOLO, a little slower.
+    help: A transformer detector that finds and boxes the objects you labelled.
     task: detect
     layout: coco-boxes
     runner: rfdetr
@@ -166,6 +166,34 @@ families:
       texts: [Apache-2.0]
       source: https://github.com/roboflow/rf-detr#license
       checkedOn: 2026-12-22
+  - id: rfdetr.segment
+    label: Instance segmentation (RF-DETR)
+    help: A transformer model that finds each object you labelled and outlines its exact shape.
+    task: segment
+    layout: coco-segmentation
+    runner: rfdetr
+    weights: catalog
+    maxRunMinutes: 720
+    artifact:
+      weightsFile: best.pth
+      format: rfdetr-pth
+      formatLabel: PyTorch checkpoint (RF-DETR)
+    tier: free
+    licence:
+      code: Apache-2.0
+      weights: Apache-2.0
+      commercialHostedUse: "yes"
+      obligations: [include-licence-text, keep-notices, state-changes]
+      texts: [Apache-2.0]
+      source: https://github.com/roboflow/rf-detr#license
+      checkedOn: 2026-12-22
+    best: maskMap5095
+    tiles:
+      - maskMap5095
+      - maskMap50
+      - {metric: map5095, label: Box mAP50-95}
+      - precision
+      - recall
   - id: ultralytics.classify
     label: Image classification (YOLO)
     help: Names the kind of each object you labelled, from a picture cut around it.
@@ -267,7 +295,7 @@ parameters:
     default: 50
     advanced: false
     legacyKey: epochs
-    families: [ultralytics.detect, ultralytics.segment, ultralytics.obb, rfdetr.detect, ultralytics.classify, timm.classify]
+    families: [ultralytics.detect, ultralytics.segment, ultralytics.obb, rfdetr.detect, rfdetr.segment, ultralytics.classify, timm.classify]
   - id: batchSize
     label: Batch size
     help: How many frames it studies at once. Lower it if training runs out of GPU memory.
@@ -278,7 +306,7 @@ parameters:
     default: 16
     advanced: false
     legacyKey: batchSize
-    families: [ultralytics.detect, ultralytics.segment, ultralytics.obb, rfdetr.detect, ultralytics.classify, timm.classify]
+    families: [ultralytics.detect, ultralytics.segment, ultralytics.obb, rfdetr.detect, rfdetr.segment, ultralytics.classify, timm.classify]
   - id: imageSize
     label: Image size
     help: Frames are resized to this width before training. Larger finds small objects better but is slower.
@@ -298,7 +326,7 @@ parameters:
     max: 0.1
     default: auto
     advanced: true
-    families: [ultralytics.detect, ultralytics.segment, ultralytics.obb, rfdetr.detect, ultralytics.classify, timm.classify]
+    families: [ultralytics.detect, ultralytics.segment, ultralytics.obb, rfdetr.detect, rfdetr.segment, ultralytics.classify, timm.classify]
   - id: augmentation
     label: Augmentation
     help: Small random changes to frames (colour, flips, zoom) so the model copes with new footage.
@@ -320,7 +348,7 @@ parameters:
     step: 1
     default: null
     advanced: true
-    families: [ultralytics.detect, ultralytics.segment, ultralytics.obb, rfdetr.detect, ultralytics.classify, timm.classify]
+    families: [ultralytics.detect, ultralytics.segment, ultralytics.obb, rfdetr.detect, rfdetr.segment, ultralytics.classify, timm.classify]
 
 # 'values' are neutral parameter values. 'overrides' (per family) replace some of them for one family.
 # 'relativeTime' is the run time compared with Balanced. Exactly one preset is the default.
@@ -333,6 +361,7 @@ presets:
     overrides:
       ultralytics.segment: {batchSize: 8}
       rfdetr.detect: {batchSize: 4}
+      rfdetr.segment: {batchSize: 4}
       ultralytics.classify: {imageSize: 224, batchSize: 64}
       timm.classify: {imageSize: 224, batchSize: 64}
   - id: balanced
@@ -344,6 +373,7 @@ presets:
     overrides:
       ultralytics.segment: {batchSize: 8}
       rfdetr.detect: {batchSize: 4}
+      rfdetr.segment: {batchSize: 4}
       ultralytics.classify: {imageSize: 224, batchSize: 64}
       timm.classify: {imageSize: 224, batchSize: 64}
   - id: best
@@ -354,6 +384,7 @@ presets:
     overrides:
       ultralytics.segment: {batchSize: 8}
       rfdetr.detect: {batchSize: 4}
+      rfdetr.segment: {batchSize: 4}
       ultralytics.classify: {imageSize: 224, batchSize: 64}
       timm.classify: {imageSize: 224, batchSize: 64}
 
@@ -367,7 +398,7 @@ metrics:
     better: lower
     split: train
     quantity: box
-    families: [ultralytics.detect, ultralytics.segment, ultralytics.obb, rfdetr.detect]
+    families: [ultralytics.detect, ultralytics.segment, ultralytics.obb, rfdetr.detect, rfdetr.segment]
   - id: valBoxLoss
     label: Validation
     help: How wrong the box positions are on frames the model does not train on. Lower is better.
@@ -375,7 +406,7 @@ metrics:
     better: lower
     split: val
     quantity: box
-    families: [ultralytics.detect, ultralytics.segment, ultralytics.obb, rfdetr.detect]
+    families: [ultralytics.detect, ultralytics.segment, ultralytics.obb, rfdetr.detect, rfdetr.segment]
   - id: trainClsLoss
     label: Training
     help: How often the class name is still wrong on the training frames. Lower is better.
@@ -383,7 +414,7 @@ metrics:
     better: lower
     split: train
     quantity: cls
-    families: [ultralytics.detect, ultralytics.segment, ultralytics.obb, rfdetr.detect]
+    families: [ultralytics.detect, ultralytics.segment, ultralytics.obb, rfdetr.detect, rfdetr.segment]
   - id: valClsLoss
     label: Validation
     help: How often the class name is wrong on frames the model does not train on. Lower is better.
@@ -391,35 +422,35 @@ metrics:
     better: lower
     split: val
     quantity: cls
-    families: [ultralytics.detect, ultralytics.segment, ultralytics.obb, rfdetr.detect]
+    families: [ultralytics.detect, ultralytics.segment, ultralytics.obb, rfdetr.detect, rfdetr.segment]
   - id: precision
     label: Precision
     help: Of the objects it reports, how many are real.
     unit: ratio
     better: higher
     bands: {good: 0.8, fair: 0.6}
-    families: [ultralytics.detect, ultralytics.segment, ultralytics.obb, rfdetr.detect]
+    families: [ultralytics.detect, ultralytics.segment, ultralytics.obb, rfdetr.detect, rfdetr.segment]
   - id: recall
     label: Recall
     help: Of the real objects, how many it finds.
     unit: ratio
     better: higher
     bands: {good: 0.8, fair: 0.6}
-    families: [ultralytics.detect, ultralytics.segment, ultralytics.obb, rfdetr.detect]
+    families: [ultralytics.detect, ultralytics.segment, ultralytics.obb, rfdetr.detect, rfdetr.segment]
   - id: map50
     label: mAP50
     help: Overall accuracy when a box only roughly needs to match.
     unit: ratio
     better: higher
     bands: {good: 0.8, fair: 0.6}
-    families: [ultralytics.detect, ultralytics.segment, ultralytics.obb, rfdetr.detect]
+    families: [ultralytics.detect, ultralytics.segment, ultralytics.obb, rfdetr.detect, rfdetr.segment]
   - id: map5095
     label: mAP50-95
     help: Overall accuracy when boxes must match tightly; the strictest score.
     unit: ratio
     better: higher
     bands: {good: 0.6, fair: 0.4}
-    families: [ultralytics.detect, ultralytics.segment, ultralytics.obb, rfdetr.detect]
+    families: [ultralytics.detect, ultralytics.segment, ultralytics.obb, rfdetr.detect, rfdetr.segment]
   - id: maskPrecision
     label: Mask precision
     help: Of the outlines it reports, how many are real.
@@ -440,14 +471,14 @@ metrics:
     unit: ratio
     better: higher
     bands: {good: 0.8, fair: 0.6}
-    families: [ultralytics.segment]
+    families: [ultralytics.segment, rfdetr.segment]
   - id: maskMap5095
     label: Mask mAP50-95
     help: Overall accuracy when outlines must match tightly; the strictest score.
     unit: ratio
     better: higher
     bands: {good: 0.6, fair: 0.4}
-    families: [ultralytics.segment]
+    families: [ultralytics.segment, rfdetr.segment]
   - id: trainSegLoss
     label: Training
     help: How wrong the outline shapes still are on the training frames. Lower is better.
@@ -455,7 +486,7 @@ metrics:
     better: lower
     split: train
     quantity: seg
-    families: [ultralytics.segment]
+    families: [ultralytics.segment, rfdetr.segment]
   - id: valSegLoss
     label: Validation
     help: How wrong the outline shapes are on frames the model does not train on. Lower is better.
@@ -463,7 +494,7 @@ metrics:
     better: lower
     split: val
     quantity: seg
-    families: [ultralytics.segment]
+    families: [ultralytics.segment, rfdetr.segment]
   - id: trainAngleLoss
     label: Training
     help: How wrong the box angles still are on the training frames. Lower is better.
@@ -525,7 +556,7 @@ charts:
     views:
       - {id: box, label: Box position, metrics: [trainBoxLoss, valBoxLoss]}
       - {id: angle, label: Box angle, metrics: [trainAngleLoss, valAngleLoss], families: [ultralytics.obb]}
-      - {id: mask, label: Mask shape, metrics: [trainSegLoss, valSegLoss], families: [ultralytics.segment]}
+      - {id: mask, label: Mask shape, metrics: [trainSegLoss, valSegLoss], families: [ultralytics.segment, rfdetr.segment]}
       - {id: cls, label: Class name, metrics: [trainClsLoss, valClsLoss]}
       - {id: class, label: Class, metrics: [trainLoss, valLoss], families: [ultralytics.classify, timm.classify]}
   - id: precisionRecall
@@ -543,7 +574,7 @@ charts:
     help: Overall accuracy of the outlines after each epoch. Higher is better, and mask mAP50-95 is always the lower, stricter line.
     y: [0, 1]
     metrics: [maskMap50, maskMap5095]
-    families: [ultralytics.segment]
+    families: [ultralytics.segment, rfdetr.segment]
   - id: classAccuracy
     title: Accuracy
     help: How often the right class is the first guess (top-1) or among the five best (top-5), after each epoch. Higher is better.

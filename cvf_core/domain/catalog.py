@@ -61,6 +61,8 @@ class TrainingModel:
     tier: str | None = None
     # The licence keys (camelCase, as in the contract) that differ from the family's; checked when merged.
     licence: dict[str, Any] | None = None
+    # The square size (pixels) the model works at natively, when the family does not let the user pick one.
+    input_size: int | None = None
 
 
 @dataclass(frozen=True)
@@ -146,6 +148,15 @@ def _licence_override(entry: dict[str, Any]) -> dict[str, Any] | None:
     return raw
 
 
+def _input_size(entry: dict[str, Any]) -> int | None:
+    raw = entry.get("inputSize")
+    if raw is None:
+        return None
+    if isinstance(raw, bool) or not isinstance(raw, int) or not 32 <= raw <= 4096:
+        raise ValueError(f"catalog.yaml: training model {entry['id']!r}: 'inputSize' must be a whole number from 32 to 4096")
+    return raw
+
+
 def _check_timm_weights(model: TrainingModel) -> None:
     where = f"catalog.yaml: training model {model.id!r}"
     if model.weights is None:
@@ -178,6 +189,7 @@ def parse_catalog(text: str, contract: TrainingContract | None = None) -> Catalo
             id=e["id"], name=e["name"], family=e.get("family") or "ultralytics.detect", weights=_weights(e),
             tier=(parse_tier(e["tier"], f"catalog.yaml: training model {e['id']!r}") if e.get("tier") is not None else None),
             licence=_licence_override(e),
+            input_size=_input_size(e),
         )
         for e in _entries(data.get("training_models"), "training_models", ("id", "name"))
     )
