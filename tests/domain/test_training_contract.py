@@ -586,6 +586,15 @@ def test_the_confusion_matrix_has_its_own_help_for_the_classifiers(contract):
     assert others["crop-summary"]["title"] == "Object pictures" and others["sample-classes"]["title"] == "Sample predictions"
 
 
+def test_the_sample_predictions_of_an_obb_run_say_rotated_boxes_and_what_the_angle_is(contract):
+    docs = {d["id"]: d for d in contract.as_json()["documents"]}
+    rows = docs["sample-predictions"]["helpFor"]
+    assert [r["families"] for r in rows] == [[OBB]]
+    text = rows[0]["help"]
+    assert "rotated boxes" in text and "clockwise from horizontal (0 to 179)" in text and len(text) < 600
+    assert "helpFor" not in docs["sample-masks"]
+
+
 def _document_text(change):
     data = yaml.safe_load((Path(__file__).parents[2] / "cvf_core" / "domain" / "training_contract.yaml").read_text(encoding="utf-8"))
     change(data)

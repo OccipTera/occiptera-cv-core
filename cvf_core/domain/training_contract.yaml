@@ -599,6 +599,9 @@ documents:
   - id: sample-predictions
     title: Sample predictions
     help: Frames the model did not train on, with the boxes it is at least 25% sure of.
+    helpFor:
+      - families: [ultralytics.obb]
+        help: "Frames the model did not train on, with the rotated boxes it is at least 25% sure of. The number is the tilt of the box's long side in degrees, clockwise from horizontal (0 to 179), and the line shows that axis."
   - id: sample-masks
     title: Sample predictions
     help: Frames the model did not train on, with the outlines it is at least 25% sure of.
