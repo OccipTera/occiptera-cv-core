@@ -209,14 +209,14 @@ def test_detection_is_exactly_what_it_was_before_segmentation_joined(contract):
 
 def test_the_segmentation_family_is_declared_in_full(contract):
     family = contract.family(SEGMENT)
-    assert (family.task, family.layout, family.runner, family.weights) == ("segment", "yolo-polygons", "ultralytics", "framework")
+    assert (family.task, family.layout, family.runner, family.weights) == ("segment", "yolo-polygons", "ultralytics", "catalog")
     assert family.licence is not None and family.licence.code == "AGPL-3.0-only" and family.tier == "free"
     assert family.best == "maskMap5095"
     assert [(t.metric, t.label) for t in family.tiles] == [
         ("maskMap5095", None), ("maskMap50", None), ("map5095", "Box mAP50-95"), ("precision", None), ("recall", None),
     ]
     detect = contract.family(DETECT)
-    assert (detect.task, detect.layout, detect.runner, detect.weights) == ("detect", "yolo-boxes", "ultralytics", "framework")
+    assert (detect.task, detect.layout, detect.runner, detect.weights) == ("detect", "yolo-boxes", "ultralytics", "catalog")
     assert detect.best is None and detect.tiles is None
     assert [t.id for t in contract.tasks] == ["detect", "segment", "obb", "classify"]
     assert contract.family("nope") is None
@@ -247,7 +247,7 @@ def test_as_json_serves_the_family_fields_and_tile_labels(contract):
     doc = contract.as_json()
     seg = next(f for f in doc["families"] if f["id"] == SEGMENT)
     assert seg["task"] == "segment" and seg["layout"] == "yolo-polygons" and seg["runner"] == "ultralytics"
-    assert seg["weights"] == "framework" and seg["licence"]["code"] == "AGPL-3.0-only" and seg["tier"] == "free"
+    assert seg["weights"] == "catalog" and seg["licence"]["code"] == "AGPL-3.0-only" and seg["tier"] == "free"
     assert seg["best"] == "maskMap5095" and {"metric": "map5095", "label": "Box mAP50-95"} in seg["tiles"]
     detect = next(f for f in doc["families"] if f["id"] == DETECT)
     assert "best" not in detect and "tiles" not in detect
@@ -516,7 +516,7 @@ def test_an_export_entry_with_an_extra_key_or_a_repeat_is_refused():
 
 def test_the_oriented_box_family_is_declared_in_full(contract):
     family = contract.family(OBB)
-    assert (family.task, family.layout, family.runner, family.weights) == ("obb", "yolo-obb", "ultralytics", "framework")
+    assert (family.task, family.layout, family.runner, family.weights) == ("obb", "yolo-obb", "ultralytics", "catalog")
     assert family.label == "Oriented object detection (YOLO)"
     assert family.licence == contract.family(DETECT).licence and family.tier == "free"
     assert family.artifact == contract.family(DETECT).artifact
@@ -540,7 +540,7 @@ SEGMENT_SNAPSHOT = Path(__file__).with_name("fixtures") / "segment_contract_snap
 
 
 def test_the_two_classification_families_are_declared_in_full(contract):
-    for family_id, runner, weights in ((ULTRA_CLS, "ultralytics", "framework"), (TIMM, "timm", "catalog")):
+    for family_id, runner, weights in ((ULTRA_CLS, "ultralytics", "catalog"), (TIMM, "timm", "catalog")):
         family = contract.family(family_id)
         assert (family.task, family.layout, family.runner, family.weights) == ("classify", "classification-folders", runner, weights)
         assert family.tier == "free" and family.best == "top1Accuracy"

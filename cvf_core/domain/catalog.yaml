@@ -30,56 +30,116 @@ tracking_models:
     sha256: 7402e0d864fa82708a20fbd15bc84245c2f26dff0eb43a4b5b93452deb34be69
     config: configs/sam2.1/sam2.1_hiera_t.yaml
 
-# YOLO base models available for fine-tuning in the training worker image. A model of a family that takes
-# 'weights: catalog' also carries weights: {file, url, sha256} (https url, pinned digest). The Ultralytics
-# '-cls' weights are fetched by the library and are not pinned here. A timm model pins a Hugging Face commit;
-# refresh the pins with scripts/pin_timm_weights.py.
+# Base models available for fine-tuning. A model of a family that takes 'weights: catalog' also carries
+# weights: {file, url, sha256} (https url, pinned digest). Every Ultralytics model pins its file in the
+# ultralytics/assets release v8.4.0 (the release that holds the yolo26 files); recompute the digest when a
+# model is added. A timm model pins a Hugging Face commit; refresh the pins with scripts/pin_timm_weights.py.
 training_models:
   - id: yolo26n
     name: yolo26n
     family: ultralytics.detect
+    weights:
+      file: yolo26n.pt
+      url: https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26n.pt
+      sha256: 9b09cc8bf347f0fc8a5f7657480587f25db09b34bf33b0652110fb03a8ad4fef
   - id: yolo26s
     name: yolo26s
     family: ultralytics.detect
+    weights:
+      file: yolo26s.pt
+      url: https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26s.pt
+      sha256: 646f8bc3fe0a656803d95c294f7852321748cb29d13466a1af8862e2db384a1b
   - id: yolo26m
     name: yolo26m
     family: ultralytics.detect
+    weights:
+      file: yolo26m.pt
+      url: https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26m.pt
+      sha256: 401cea9ab23ad19246ff7744859816bc599f350e93c9dd30367b6f0a0745d0b7
   - id: yolov8n
     name: yolov8n
     family: ultralytics.detect
+    weights:
+      file: yolov8n.pt
+      url: https://github.com/ultralytics/assets/releases/download/v8.4.0/yolov8n.pt
+      sha256: f59b3d833e2ff32e194b5bb8e08d211dc7c5bdf144b90d2c8412c47ccfc83b36
   - id: yolov8s
     name: yolov8s
     family: ultralytics.detect
+    weights:
+      file: yolov8s.pt
+      url: https://github.com/ultralytics/assets/releases/download/v8.4.0/yolov8s.pt
+      sha256: 1f47a78bf100391c2a140b7ac73a1caae18c32779be7d310658112f7ac9aa78a
   - id: yolov8m
     name: yolov8m
     family: ultralytics.detect
+    weights:
+      file: yolov8m.pt
+      url: https://github.com/ultralytics/assets/releases/download/v8.4.0/yolov8m.pt
+      sha256: 5d4a90cdc7a21786cc59cd19778e9eafff836df9e2da32524737c7ee6efe4fe5
   - id: yolo26n-seg
     name: yolo26n-seg
     family: ultralytics.segment
+    weights:
+      file: yolo26n-seg.pt
+      url: https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26n-seg.pt
+      sha256: 361fbfabab285c3237700b6bb91d7ecfa602cd945fffda8dbe1242829b71e73f
   - id: yolo26s-seg
     name: yolo26s-seg
     family: ultralytics.segment
+    weights:
+      file: yolo26s-seg.pt
+      url: https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26s-seg.pt
+      sha256: 3da1d83e31caec96f9300eb4064f4f62882c133c7c264d63dfe61a7c197837a4
   - id: yolo26m-seg
     name: yolo26m-seg
     family: ultralytics.segment
+    weights:
+      file: yolo26m-seg.pt
+      url: https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26m-seg.pt
+      sha256: 16b636f04e8fb6a325b3370f22dc5e5535ff473e384f4d041fd28d788f6ee9f5
   - id: yolo26n-obb
     name: yolo26n-obb
     family: ultralytics.obb
+    weights:
+      file: yolo26n-obb.pt
+      url: https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26n-obb.pt
+      sha256: 6f51c78197aacda4a33be77294065a9001675fb893f56227a179731b53dbd2b0
   - id: yolo26s-obb
     name: yolo26s-obb
     family: ultralytics.obb
+    weights:
+      file: yolo26s-obb.pt
+      url: https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26s-obb.pt
+      sha256: 38dbd72ef6804f9bbbea7ad20f486e6ca6e093c8cd9bc857207a846565bd6e0b
   - id: yolo26m-obb
     name: yolo26m-obb
     family: ultralytics.obb
+    weights:
+      file: yolo26m-obb.pt
+      url: https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26m-obb.pt
+      sha256: 23e0630f66857cf4b87535f6e705b065f1e8a33603640b8e61ace85b75312903
   - id: yolo26n-cls
     name: yolo26n-cls
     family: ultralytics.classify
+    weights:
+      file: yolo26n-cls.pt
+      url: https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26n-cls.pt
+      sha256: 0dd6f8dbc448870ac98a3cbb7156f923f7ce21fed3755d4019169ffffd279e81
   - id: yolo26s-cls
     name: yolo26s-cls
     family: ultralytics.classify
+    weights:
+      file: yolo26s-cls.pt
+      url: https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26s-cls.pt
+      sha256: 816790029d5df3fef358f03c8144b96339d8824ee25577aeda8be0963e5c5f09
   - id: yolo26m-cls
     name: yolo26m-cls
     family: ultralytics.classify
+    weights:
+      file: yolo26m-cls.pt
+      url: https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26m-cls.pt
+      sha256: 9f6546f33a70d910e2cd6dcca5265c4617b5670b19a1f287c39e99258bade01a
   - id: rfdetr-nano
     name: RF-DETR Nano
     family: rfdetr.detect
