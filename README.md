@@ -47,6 +47,7 @@ python -m pytest -q
 ```
 
 ## Changes
+- **0.22.0** The dataset health staging caps are tunables: `health_max_staged_files` (`HEALTH_MAX_STAGED_FILES`, default 50000) and `health_max_staged_bytes` (`HEALTH_MAX_STAGED_BYTES`, default 512 MiB), both worker scope. The classification validation loss metric is labelled "Validation loss" in the training contract. No schema change (#555, #617).
 - **0.21.2** The sample-predictions help in the training contract says "rotated boxes" and what the angle means for oriented-box runs (`helpFor` for `ultralytics.obb`). Text only, no schema change (#593, #670).
 - **0.21.1** The preview reads in the quality check, the review index and training prep treat an oversized or damaged image as unreadable instead of raising (`cvf_core/domain/image_size.py`); the first readable preview gives the frame size. No contract change (#607).
 - **0.21.0** RF-DETR instance segmentation: the family `rfdetr.segment` (layout `coco-segmentation`, Apache-2.0) and six pinned Seg models (`rfdetr-seg-nano` to `rfdetr-seg-2xlarge`), each with its own licence record and a catalogue `inputSize`; `ensure_file` takes `verify_existing` (re-hash a cached file) and refuses a download that ends at a non-https address; `rfdetr.detect`'s help text no longer compares it with YOLO. Additive; the detection families are unchanged.
