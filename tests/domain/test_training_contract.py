@@ -710,3 +710,7 @@ def test_the_pin_script_rows_equal_the_catalogue():
         assert (by_id[model_id].weights.file, by_id[model_id].weights.url, by_id[model_id].input_size) == (file, url, size)
     for model_id, _name, file, url, _md5 in module.MODELS:
         assert (by_id[model_id].weights.file, by_id[model_id].weights.url) == (file, url)
+
+
+def test_the_classification_validation_loss_reads_validation_loss_on_its_tile(contract):
+    assert contract.metric("valLoss").label == "Validation loss"

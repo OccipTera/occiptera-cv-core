@@ -104,6 +104,10 @@ TUNABLES: tuple[Tunable, ...] = (
             "Failed dataset-health attempts after which a version is not checked again until the cause is fixed.", 1, 100, "api"),
     Tunable("health_max_seconds", "HEALTH_MAX_SECONDS", "int", 1200,
             "Wall-clock limit of one dataset-health check (decoding the video is most of it).", 60, 7200, "worker"),
+    Tunable("health_max_staged_files", "HEALTH_MAX_STAGED_FILES", "int", 50_000,
+            "Most files one dataset-health check stages from a dataset version; a larger version is refused before anything is downloaded.", 100, 1_000_000, "worker"),
+    Tunable("health_max_staged_bytes", "HEALTH_MAX_STAGED_BYTES", "int", 512 * 1024**2,
+            "Most bytes one dataset-health check stages from a dataset version; a larger version is refused before anything is downloaded.", 1024**2, 16 * 1024**3, "worker"),
     Tunable("publish_copy_workers", "PUBLISH_COPY_WORKERS", "int", 16,
             "Storage requests a dataset-version build runs side by side (one per frame: read, write and copy its masks). "
             "The build waits on storage, not the CPU, so more is faster until the storage account throttles.", 1, 64, "api"),
