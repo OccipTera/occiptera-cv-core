@@ -17,9 +17,9 @@ from PIL import Image
 
 # A mask file over this many bytes on disk is unusable.
 MAX_MASK_BYTES = 80 * 1024 * 1024
-# A mask declaring more pixels than this (about 8000 x 8000) is unusable. Kept below Pillow's own
+# A mask declaring more pixels than this (72 million: 8192 x 8192 fits, about 8485 square at most) is unusable. Kept below Pillow's own
 # bomb limit so that this explicit cap is the one that fires.
-MAX_MASK_PIXELS = 64 * 10**6
+MAX_MASK_PIXELS = 72_000_000
 # 1-bit, grey and palette: what the workers write is binary 0/255 ``L``.
 MASK_MODES = frozenset({"1", "L", "P"})
 
