@@ -1,6 +1,7 @@
 """The download files a prediction can be exported as: one COCO JSON document, or one YOLO zip.
 
-Both take a prediction document (``cvf_core.domain.prediction_document``) and a confidence threshold, and keep only
+Both take a parsed prediction document (the dict ``parse_prediction_document`` or ``prediction_document`` returns,
+never raw bytes) and refuse a document that lacks a field they read with ValueError. They take a confidence threshold, and keep only
 the detections whose confidence is at or above it. The document's boxes and polygons are normalised 0..1 of the
 frame (that is what ``parse_detection`` reads), so the COCO file converts them to pixels with the document's
 ``width`` and ``height`` while the YOLO rows stay normalised, the way a YOLO label file is read.
@@ -57,6 +58,12 @@ def _sequence(value: Any, what: str) -> Sequence[Any]:
     return value
 
 
+def _check_detection(detection: Any, segment: bool) -> None:
+    keys = {"classId", "confidence", "box"} | ({"polygon"} if segment else set())
+    if not isinstance(detection, Mapping) or not keys <= set(detection):
+        raise ValueError("a prediction document's detection carries a classId, a confidence, a box and, for a segment, a polygon")
+
+
 def _read(document: Mapping[str, Any], confidence: float) -> _Source:
     """The document's class names, frame size, task and kept detections, in document order."""
     if not isinstance(document, Mapping):
@@ -67,14 +74,21 @@ def _read(document: Mapping[str, Any], confidence: float) -> _Source:
     width, height = document.get("width"), document.get("height")
     if any(isinstance(side, bool) or not isinstance(side, int) or side < 1 for side in (width, height)):
         raise ValueError("a prediction document carries the frame's width and height")
+    for item in _sequence(document.get("items"), "items"):
+        if not isinstance(item, Mapping) or not {"frame", "detections"} <= set(item):
+            raise ValueError("a prediction document's item carries a frame and its detections")
     items = tuple(
         (int(item["frame"]), tuple(_sequence(item["detections"], "detections")))
         for item in _sequence(document.get("items"), "items")
     )
+    segment = document["task"] == "segment"
+    for _, detections in items:
+        for detection in detections:
+            _check_detection(detection, segment)
     kept = tuple(
         (frame, tuple(d for d in detections if d["confidence"] >= confidence)) for frame, detections in items
     )
-    return _Source(classes, width, height, document["task"] == "segment", kept)
+    return _Source(classes, width, height, segment, kept)
 
 
 def _pixels(box: Sequence[float], width: int, height: int) -> tuple[float, float, float, float]:
@@ -94,7 +108,11 @@ def _flat_polygon(points: Sequence[Sequence[float]], width: int, height: int) ->
 
 
 def coco_json(document: Mapping[str, Any], confidence: float) -> bytes:
-    """The COCO instance-annotation JSON of a prediction document's detections at or above ``confidence``."""
+    """The COCO instance-annotation JSON of a parsed prediction document's detections at or above ``confidence``.
+
+    Raises ValueError for a document that is not parsed (a segment detection without a polygon, a detection without
+    its keys, a bad threshold).
+    """
     source = _read(document, _threshold(confidence))
     images: list[dict[str, Any]] = []
     annotations: list[dict[str, Any]] = []
@@ -140,7 +158,11 @@ def _member(archive: zipfile.ZipFile, name: str, text: str) -> None:
 
 
 def yolo_zip(document: Mapping[str, Any], confidence: float) -> bytes:
-    """The YOLO zip of a prediction document's detections at or above ``confidence`` (see the module docstring)."""
+    """The YOLO zip of a parsed prediction document's detections at or above ``confidence`` (see the module docstring).
+
+    Raises ValueError for a document that is not parsed (a segment detection without a polygon, a detection without
+    its keys, a bad threshold).
+    """
     source = _read(document, _threshold(confidence))
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:

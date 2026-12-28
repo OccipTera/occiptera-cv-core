@@ -183,3 +183,18 @@ def test_a_confidence_threshold_outside_0_to_1_is_refused(confidence):
         coco_json(build(), confidence)
     with pytest.raises(ValueError):
         yolo_zip(build(), confidence)
+
+@pytest.mark.parametrize("build_file", [coco_json, yolo_zip])
+def test_a_document_that_is_not_parsed_raises_value_error(build_file):
+    segment = build(expected(task="segment"), items=[{"frame": 0, "detections": [detection(polygon=POLYGON)]}], total_frames=1, stride=1)
+    del segment["items"][0]["detections"][0]["polygon"]
+    with pytest.raises(ValueError):
+        build_file(segment, 0.0)
+    lacking = build()
+    del lacking["items"][0]["detections"][0]["box"]
+    with pytest.raises(ValueError):
+        build_file(lacking, 0.0)
+    no_frame = build()
+    del no_frame["items"][0]["frame"]
+    with pytest.raises(ValueError):
+        build_file(no_frame, 0.0)

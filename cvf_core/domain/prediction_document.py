@@ -149,7 +149,7 @@ def _parse_frames(raw: Any, source: str, count: int) -> dict[str, int] | None:
     return {"total": total, "covered": covered, "stride": stride} if covered <= total else None
 
 
-def _parse_items(raw: Any, expected: ExpectedPrediction, class_count: int, max_detections: int, stride: int) -> list[dict[str, Any]] | None:
+def _parse_items(raw: Any, expected: ExpectedPrediction, class_count: int, max_detections: int, stride: int, total: int) -> list[dict[str, Any]] | None:
     polygon = _polygon_mode(expected.task)
     if not isinstance(raw, list):
         return None
@@ -158,7 +158,7 @@ def _parse_items(raw: Any, expected: ExpectedPrediction, class_count: int, max_d
     for row in raw:
         if not _has(row, _ITEM) or not isinstance(row["detections"], list):
             return None
-        frame = _whole(row["frame"], 0, MAX_FRAME_INDEX - 1)
+        frame = _whole(row["frame"], 0, min(MAX_FRAME_INDEX, total) - 1)
         detections = row["detections"]
         if frame is None or frame <= previous or frame % stride or len(detections) > max_detections:
             return None
@@ -178,7 +178,7 @@ def parse_prediction_document(raw: bytes, expected: ExpectedPrediction) -> dict[
     None for: not bytes, more than 8 MiB or more than 1,000,000 brackets (both refused before ``json.loads`` is
     called), not UTF-8 JSON, a NaN or Infinity, a duplicate key, the wrong ``type`` or ``version``, a prediction id,
     task or source that is not ``expected``'s, a class list (names and order) that is not ``expected``'s, a width or
-    a height outside 1..16384, a frame that is not a whole number, not increasing, off the stride or 18000 or above,
+    a height outside 1..16384, a frame that is not a whole number, not increasing, off the stride, 18000 or above or not below ``frames.total``,
     an image document that is not exactly one item at frame 0, a confidence or a box coordinate outside 0..1, a
     ``classId`` outside ``classes``, more detections in one frame than ``settings.maxDetections``, a polygon on a
     detect document or none on a segment one, or any field that is missing. Extra fields are dropped, not refused.
@@ -210,7 +210,7 @@ def parse_prediction_document(raw: bytes, expected: ExpectedPrediction) -> dict[
     frames = _parse_frames(doc.get("frames"), expected.source, len(raw_items))
     if frames is None:
         return None
-    items = _parse_items(raw_items, expected, len(classes), settings["maxDetections"], frames["stride"])
+    items = _parse_items(raw_items, expected, len(classes), settings["maxDetections"], frames["stride"], frames["total"])
     if items is None:
         return None
     return {
@@ -257,7 +257,7 @@ def _check_frames(source: str, items: Sequence[Any], total_frames: Any, stride: 
     return {"total": total, "covered": len(items), "stride": step}
 
 
-def _check_items(items: Any, expected: ExpectedPrediction, max_detections: int, stride: int) -> list[dict[str, Any]]:
+def _check_items(items: Any, expected: ExpectedPrediction, max_detections: int, stride: int, total: int) -> list[dict[str, Any]]:
     if not isinstance(items, Sequence) or isinstance(items, (str, bytes)):
         raise ValueError("a prediction document's items are a sequence of {frame, detections}")
     polygon = _polygon_mode(expected.task)
@@ -266,10 +266,10 @@ def _check_items(items: Any, expected: ExpectedPrediction, max_detections: int, 
     for row in items:
         if not _has(row, _ITEM) or not isinstance(row["detections"], list):
             raise ValueError("a prediction document's item carries a frame and its detections")
-        frame = _whole(row["frame"], 0, MAX_FRAME_INDEX - 1)
+        frame = _whole(row["frame"], 0, min(MAX_FRAME_INDEX, total) - 1)
         detections = row["detections"]
         if frame is None or frame <= previous or frame % stride:
-            raise ValueError("a prediction document's frames increase and each is a multiple of the stride")
+            raise ValueError("a prediction document's frames increase, each is a multiple of the stride and below the source's total")
         if len(detections) > max_detections:
             raise ValueError(f"a prediction document carries at most {max_detections} detections in one frame")
         previous = frame
@@ -337,7 +337,7 @@ def prediction_document(
         "type": PREDICTION, "version": DOCUMENT_VERSION, "predictionId": expected.prediction_id,
         "task": expected.task, "source": expected.source, "classes": names, "width": side[0], "height": side[1],
         "frames": frames, "settings": checked,
-        "items": _check_items(items, expected, checked["maxDetections"], frames["stride"]),
+        "items": _check_items(items, expected, checked["maxDetections"], frames["stride"], frames["total"]),
     }
     return _thinned_to_fit(doc)
 

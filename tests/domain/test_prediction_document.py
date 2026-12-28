@@ -381,3 +381,13 @@ def test_a_document_under_the_cap_is_not_thinned():
     doc = build()
     assert doc["settings"]["minConfidence"] == 0.25
     assert size(doc) < pd.MAX_DOCUMENT_BYTES
+
+def test_a_frame_at_or_past_the_total_is_refused_by_the_reader_and_the_builder():
+    items = [{"frame": 17999, "detections": []}]
+    doc = edit(lambda d: d.update(frames={"total": 10, "covered": 1, "stride": 1}, items=items))
+    assert parse(doc) is None
+    with pytest.raises(ValueError):
+        build(items=items, total_frames=10, stride=1)
+    with pytest.raises(ValueError):
+        build(items=[{"frame": 10, "detections": []}], total_frames=10, stride=1)
+    assert build(items=[{"frame": 9, "detections": []}], total_frames=10, stride=1)["items"][0]["frame"] == 9
