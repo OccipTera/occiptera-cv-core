@@ -75,6 +75,18 @@ def test_the_default_pixel_cap_refuses_a_header_over_it(tmp_path):
     assert read_mask_size(path) is None
 
 
+def test_the_default_cap_admits_8192_square_and_refuses_one_pixel_more(tmp_path):
+    assert mask_io.MAX_MASK_PIXELS == 72_000_000
+    full = tmp_path / "full.png"
+    Image.fromarray(np.zeros((8192, 8192), dtype=np.uint8)).save(full)
+    mask = read_mask(full)
+    assert mask is not None and mask.shape == (8192, 8192)
+    assert read_mask_size(full) == (8192, 8192)
+    over = _bomb_png(tmp_path / "over.png", 72_000_001, 1)
+    assert read_mask(over) is None
+    assert read_mask_size(over) is None
+
+
 def test_rgba_and_mode_i_masks_are_refused(tmp_path):
     rgba = tmp_path / "rgba.png"
     Image.new("RGBA", (W, H), (255, 255, 255, 255)).save(rgba)
