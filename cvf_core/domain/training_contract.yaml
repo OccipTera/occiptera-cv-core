@@ -520,7 +520,7 @@ metrics:
     quantity: class
     families: [ultralytics.classify, timm.classify]
   - id: valLoss
-    label: Validation
+    label: Validation loss
     help: How wrong the model is on pictures it did not train on. Lower is better.
     unit: loss
     better: lower
