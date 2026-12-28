@@ -83,6 +83,7 @@ def cut_frames(
     frames: list[int],
     out_dir: Path,
     progress: Callable[[int, int], Any] | None = None,
+    missing_ok: bool = False,
 ) -> int:
     """Cut the given frames of a video, in one pass, to ``out_dir/{frame:06d}.jpg`` (the loop of
     ``materialize_training_images``, without any dataset files).
@@ -91,6 +92,9 @@ def cut_frames(
     last wanted frame; ``progress(done, total)`` is called after each frame written. Returns how many frames were
     written. Raises RuntimeError when the video cannot be opened, a frame cannot be written, or the video ends
     before every wanted frame was seen (naming up to five missing indexes); ValueError for a bad frame list.
+
+    ``missing_ok`` leaves the frames past the end of the video out instead of raising: the call then writes as many
+    of ``frames`` as the video holds and returns that count, which is below ``len(frames)``.
     """
     if not isinstance(frames, list) or not frames:
         raise ValueError("frames must be a non-empty list of frame indexes")
@@ -130,7 +134,7 @@ def cut_frames(
     finally:
         capture.release()
 
-    if remaining:
+    if remaining and not missing_ok:
         missing = ", ".join(str(index) for index in sorted(remaining)[:5])
         raise RuntimeError(
             f"The local source video does not contain every requested frame (missing frame indices: {missing})"

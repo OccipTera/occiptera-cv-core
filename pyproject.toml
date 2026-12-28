@@ -28,7 +28,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-test = ["pytest", "ruff", "opencv-python-headless"]
+test = ["pytest", "ruff", "opencv-python-headless", "pycocotools==2.0.8"]
 geometry = ["opencv-python-headless"]
 
 [tool.setuptools.packages.find]
