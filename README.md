@@ -47,6 +47,7 @@ python -m pytest -q
 ```
 
 ## Changes
+- **0.23.2** The mask pixel cap is 72,000,000, so an 8192x8192 mask is readable (#608). No schema or contract change.
 - **0.23.1** A training run may also read the source video from the copy kept after its job was deleted (#686). No tunable, schema or contract change.
 - **0.23.0** The 15 Ultralytics base models (detect, segment, oriented box, classify) pin their weights in the catalogue (`weights: {file, url, sha256}`, from the `ultralytics/assets` release v8.4.0), and the four Ultralytics families move from `weights: framework` to `weights: catalog` in the training contract; the catalogue validator refuses an Ultralytics model without a pin. Callers that read the catalogue's `weights` for these families fetch the file through `ensure_file` (#602).
 - **0.22.0** The dataset health staging caps are tunables: `health_max_staged_files` (`HEALTH_MAX_STAGED_FILES`, default 50000) and `health_max_staged_bytes` (`HEALTH_MAX_STAGED_BYTES`, default 512 MiB), both worker scope. The classification validation loss metric is labelled "Validation loss" in the training contract. No schema change (#555, #617).
