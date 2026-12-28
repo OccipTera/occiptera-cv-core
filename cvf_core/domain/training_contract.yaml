@@ -71,6 +71,8 @@ families:
     evaluation:
       predictor: ultralytics
       metrics: [precision, recall, map50, map5095]
+    prediction:
+      predictor: ultralytics
     tier: free
     licence:
       code: AGPL-3.0-only
@@ -101,6 +103,8 @@ families:
         extension: .onnx
         exporter: ultralytics
         help: FP32, fixed input size, raw outputs (no NMS). Opens in ONNX Runtime, OpenCV DNN and most inference servers.
+    prediction:
+      predictor: ultralytics
     tier: free
     licence:
       code: AGPL-3.0-only

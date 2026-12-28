@@ -103,6 +103,13 @@ class EvaluationSupport:
 
 
 @dataclass(frozen=True)
+class PredictionSupport:
+    """A family whose weights can be run on one image or one video: the predictor that does it."""
+
+    predictor: str
+
+
+@dataclass(frozen=True)
 class EvaluationSplit:
     id: str
     label: str
@@ -140,6 +147,7 @@ class Family:
     artifact: Artifact = Artifact()
     exports: tuple[ExportFormat, ...] = ()  # empty: the family cannot be exported yet
     evaluation: EvaluationSupport | None = None  # None: the family cannot be evaluated yet
+    prediction: PredictionSupport | None = None  # None: the family cannot be run on one image or video yet
 
 
 @dataclass(frozen=True)
@@ -831,6 +839,19 @@ def _evaluation_support(raw: Any, where: str, family: str, metrics: dict[str, Me
     return EvaluationSupport(predictor, tuple(listed))
 
 
+def _prediction_support(raw: Any, where: str) -> PredictionSupport | None:
+    """The optional family 'prediction': ``{predictor}``; missing or null reads as not runnable on one input."""
+    if raw is None:
+        return None
+    here = f"{where}: prediction"
+    if not isinstance(raw, dict) or set(raw) != {"predictor"}:
+        raise ValueError(f"{here} must be a mapping of predictor")
+    predictor = raw["predictor"]
+    if predictor not in PREDICTORS:
+        raise ValueError(f"{here}: predictor {predictor!r} is not one of {', '.join(PREDICTORS)}")
+    return PredictionSupport(predictor)
+
+
 def _evaluation_texts(raw: Any) -> EvaluationTexts | None:
     """The top-level 'evaluation' block; missing reads as None."""
     if raw is None:
@@ -891,7 +912,10 @@ def _family_choices(family: Family, entry: dict[str, Any], index: int, metrics: 
         if len({t.metric for t in tiles}) != len(tiles):
             raise ValueError(f"{where}: 'tiles' names a metric twice")
     evaluation = _evaluation_support(entry.get("evaluation"), where, family.id, metrics)
-    return replace(family, best=best, tiles=tiles, evaluation=evaluation)
+    prediction = _prediction_support(entry.get("prediction"), where)
+    if evaluation is not None and prediction is None:
+        raise ValueError(f"{where}: a family that declares 'evaluation' must also declare 'prediction'")
+    return replace(family, best=best, tiles=tiles, evaluation=evaluation, prediction=prediction)
 
 
 def _chart(entry: dict[str, Any], index: int, metrics: dict[str, Metric], families: set[str]) -> Chart:

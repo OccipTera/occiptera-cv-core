@@ -29,13 +29,14 @@ def test_every_job_kind_has_a_descriptor_and_the_reverse():
         assert descriptor(kind.value).kind is kind
 
 
-def test_the_offloadable_kinds_are_tracking_reanchor_training_export_and_evaluate():
+def test_the_offloadable_kinds_are_tracking_reanchor_training_export_evaluate_and_predict():
     assert {kind for kind, d in load_workloads().items() if d.offloadable} == {
         JobKind.TRACKING_RUN,
         JobKind.REANCHOR_RUN,
         JobKind.TRAINING_RUN,
         JobKind.MODEL_EXPORT,
         JobKind.MODEL_EVALUATE,
+        JobKind.MODEL_PREDICT,
         JobKind.COMPUTE_SELFTEST,
     }
 
@@ -88,6 +89,7 @@ def test_the_canary_is_hidden_from_the_picker():
         JobKind.TRAINING_RUN,
         JobKind.MODEL_EXPORT,
         JobKind.MODEL_EVALUATE,
+        JobKind.MODEL_PREDICT,
     )
 
 
@@ -139,6 +141,11 @@ def test_an_offloadable_kind_missing_a_required_field_is_refused():
                           resources: {gpus: 1, min_vram_mb: 2000, min_compute_capability: "7.0",
                                       min_ram_mb: 8000, scratch_gb: 10},
                           artifacts: {read: [], write: [{container: requests, prefix: "evaluate/{run_id}/"}]}}
+          model.predict: {runtime: training, targets: [machine], priority: 3, max_runtime_minutes: 20,
+                          cancel_grace_seconds: 30, min_connector: "0.1.0",
+                          resources: {gpus: 1, min_vram_mb: 2000, min_compute_capability: "7.0",
+                                      min_ram_mb: 8000, scratch_gb: 10},
+                          artifacts: {read: [], write: [{container: requests, prefix: "predict/{run_id}/"}]}}
           dataset.health: {runtime: media, targets: [cloud]}
     """)
     with pytest.raises(ValueError, match="must declare \\['resources'\\]"):
@@ -182,6 +189,11 @@ def test_a_cloud_only_kind_with_resources_is_refused():
                           resources: {gpus: 1, min_vram_mb: 2000, min_compute_capability: "7.0",
                                       min_ram_mb: 8000, scratch_gb: 10},
                           artifacts: {read: [], write: [{container: requests, prefix: "evaluate/{run_id}/"}]}}
+          model.predict: {runtime: training, targets: [machine], priority: 3, max_runtime_minutes: 20,
+                          cancel_grace_seconds: 30, min_connector: "0.1.0",
+                          resources: {gpus: 1, min_vram_mb: 2000, min_compute_capability: "7.0",
+                                      min_ram_mb: 8000, scratch_gb: 10},
+                          artifacts: {read: [], write: [{container: requests, prefix: "predict/{run_id}/"}]}}
           dataset.health: {runtime: media, targets: [cloud]}
     """)
     with pytest.raises(ValueError, match="must not declare \\['resources'\\]"):
@@ -209,6 +221,11 @@ def test_an_unknown_key_is_rejected():
                           resources: {gpus: 1, min_vram_mb: 2000, min_compute_capability: "7.0",
                                       min_ram_mb: 8000, scratch_gb: 10},
                           artifacts: {read: [], write: [{container: requests, prefix: "evaluate/{run_id}/"}]}}
+          model.predict: {runtime: training, targets: [machine], priority: 3, max_runtime_minutes: 20,
+                          cancel_grace_seconds: 30, min_connector: "0.1.0",
+                          resources: {gpus: 1, min_vram_mb: 2000, min_compute_capability: "7.0",
+                                      min_ram_mb: 8000, scratch_gb: 10},
+                          artifacts: {read: [], write: [{container: requests, prefix: "predict/{run_id}/"}]}}
           dataset.health: {runtime: media, targets: [cloud]}
     """)
     with pytest.raises(ValueError, match="unknown keys"):
@@ -237,6 +254,11 @@ def test_a_kind_without_a_descriptor_is_refused():
                           resources: {gpus: 1, min_vram_mb: 2000, min_compute_capability: "7.0",
                                       min_ram_mb: 8000, scratch_gb: 10},
                           artifacts: {read: [], write: [{container: requests, prefix: "evaluate/{run_id}/"}]}}
+          model.predict: {runtime: training, targets: [machine], priority: 3, max_runtime_minutes: 20,
+                          cancel_grace_seconds: 30, min_connector: "0.1.0",
+                          resources: {gpus: 1, min_vram_mb: 2000, min_compute_capability: "7.0",
+                                      min_ram_mb: 8000, scratch_gb: 10},
+                          artifacts: {read: [], write: [{container: requests, prefix: "predict/{run_id}/"}]}}
           dataset.health: {runtime: media, targets: [cloud]}
     """)
     with pytest.raises(ValueError, match="dataset.prepare"):
@@ -269,6 +291,11 @@ def test_a_machine_only_kind_with_a_queue_entry_is_refused(monkeypatch):
                           resources: {gpus: 1, min_vram_mb: 2000, min_compute_capability: "7.0",
                                       min_ram_mb: 8000, scratch_gb: 10},
                           artifacts: {read: [], write: [{container: requests, prefix: "evaluate/{run_id}/"}]}}
+          model.predict: {runtime: training, targets: [machine], priority: 3, max_runtime_minutes: 20,
+                          cancel_grace_seconds: 30, min_connector: "0.1.0",
+                          resources: {gpus: 1, min_vram_mb: 2000, min_compute_capability: "7.0",
+                                      min_ram_mb: 8000, scratch_gb: 10},
+                          artifacts: {read: [], write: [{container: requests, prefix: "predict/{run_id}/"}]}}
           dataset.health: {runtime: media, targets: [cloud]}
     """)
     with pytest.raises(ValueError, match="never runs in the cloud but has a queue entry"):
@@ -310,6 +337,11 @@ def test_a_prefix_template_must_end_in_a_slash():
                           resources: {gpus: 1, min_vram_mb: 2000, min_compute_capability: "7.0",
                                       min_ram_mb: 8000, scratch_gb: 10},
                           artifacts: {read: [], write: [{container: requests, prefix: "evaluate/{run_id}/"}]}}
+          model.predict: {runtime: training, targets: [machine], priority: 3, max_runtime_minutes: 20,
+                          cancel_grace_seconds: 30, min_connector: "0.1.0",
+                          resources: {gpus: 1, min_vram_mb: 2000, min_compute_capability: "7.0",
+                                      min_ram_mb: 8000, scratch_gb: 10},
+                          artifacts: {read: [], write: [{container: requests, prefix: "predict/{run_id}/"}]}}
           dataset.health: {runtime: media, targets: [cloud]}
     """)
     with pytest.raises(ValueError, match="end in '/'"):

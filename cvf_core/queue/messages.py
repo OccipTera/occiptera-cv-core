@@ -35,6 +35,9 @@ class JobKind(str, Enum):
     # Scores a trained model on a frozen dataset version. Machine-only in phase 1, so it has no queue entry yet;
     # running it in the cloud adds `QUEUE_FOR_KIND[MODEL_EVALUATE] = "jobs-training"` and `cloud` to its targets.
     MODEL_EVALUATE = "model.evaluate"
+    # Runs a trained model on one image or one video. Machine-only, like the evaluation: no queue entry yet, and
+    # running it in the cloud adds `QUEUE_FOR_KIND[MODEL_PREDICT] = "jobs-training"` and `cloud` to its targets.
+    MODEL_PREDICT = "model.predict"
     # Machine-only canary: started by Run checks and the end-to-end tests, never queued.
     COMPUTE_SELFTEST = "compute.selftest"
 
