@@ -57,7 +57,7 @@ families:
     task: detect
     layout: yolo-boxes
     runner: ultralytics
-    weights: framework
+    weights: catalog
     artifact:
       weightsFile: best.pt
       format: ultralytics-pt
@@ -90,7 +90,7 @@ families:
     task: segment
     layout: yolo-polygons
     runner: ultralytics
-    weights: framework
+    weights: catalog
     artifact:
       weightsFile: best.pt
       format: ultralytics-pt
@@ -127,7 +127,7 @@ families:
     task: obb
     layout: yolo-obb
     runner: ultralytics
-    weights: framework
+    weights: catalog
     artifact:
       weightsFile: best.pt
       format: ultralytics-pt
@@ -200,7 +200,7 @@ families:
     task: classify
     layout: classification-folders
     runner: ultralytics
-    weights: framework
+    weights: catalog
     artifact:
       weightsFile: best.pt
       format: ultralytics-pt

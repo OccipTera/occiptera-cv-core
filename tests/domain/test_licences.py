@@ -213,14 +213,18 @@ CATALOG_HEAD = (
 )
 
 
+# The shipped contract's ultralytics families take 'weights: catalog', so every model in these inline catalogues is pinned.
+PIN = "weights: {file: m.pt, url: 'https://x.test/m.pt', sha256: '" + "b" * 64 + "'}"
+
+
 def _catalog(*lines):
     return parse_catalog(CATALOG_HEAD + "\n".join(lines) + "\n")
 
 
 def test_a_model_override_is_merged_with_the_family_and_the_rest_is_kept(contract, monkeypatch):
     cat = _catalog(
-        "  - {id: plain, name: P}",
-        "  - id: special", "    name: S",
+        f"  - {{id: plain, name: P, {PIN}}}",
+        "  - id: special", "    name: S", f"    {PIN}",
         "    licence: {code: LicenseRef-Special, commercialHostedUse: 'yes', warning: Read the terms}",
     )
     monkeypatch.setattr(catalog_module, "load_catalog", lambda: cat)
@@ -243,13 +247,15 @@ def test_a_model_override_is_merged_with_the_family_and_the_rest_is_kept(contrac
 ])
 def test_a_bad_model_override_is_refused_when_the_catalogue_is_read(override, text):
     with pytest.raises(ValueError, match=text):
-        _catalog(f"  - {{id: m, name: M, licence: {override}}}")
+        _catalog(f"  - {{id: m, name: M, {PIN}, licence: {override}}}")
 
 
 def test_a_bad_model_tier_is_refused_and_a_licensed_model_makes_the_effective_tier_licensed(monkeypatch):
     with pytest.raises(ValueError, match=r"training model 'm'.*'tier' must be one of"):
-        _catalog("  - {id: m, name: M, tier: premium}")
-    cat = _catalog("  - {id: free-one, name: F}", "  - {id: locked, name: L, tier: licensed}", "  - {id: explicit, name: E, tier: free}")
+        _catalog(f"  - {{id: m, name: M, {PIN}, tier: premium}}")
+    cat = _catalog(
+        f"  - {{id: free-one, name: F, {PIN}}}", f"  - {{id: locked, name: L, {PIN}, tier: licensed}}", f"  - {{id: explicit, name: E, {PIN}, tier: free}}",
+    )
     monkeypatch.setattr(catalog_module, "load_catalog", lambda: cat)
     assert [effective_tier(m) for m in ("free-one", "locked", "explicit")] == ["free", "licensed", "free"]
 
@@ -260,7 +266,7 @@ def test_a_licensed_family_makes_every_model_of_it_licensed(monkeypatch):
 
     locked = _contract(lock)
     monkeypatch.setattr("cvf_core.domain.training_contract.load_training_contract", lambda: locked)
-    cat = _catalog("  - {id: m, name: M}", "  - {id: s, name: S, tier: free}")
+    cat = _catalog(f"  - {{id: m, name: M, {PIN}}}", f"  - {{id: s, name: S, {PIN}, tier: free}}")
     monkeypatch.setattr(catalog_module, "load_catalog", lambda: cat)
     assert effective_tier("m") == effective_tier("s") == "licensed"
 
@@ -375,6 +381,6 @@ def test_an_override_whose_values_have_no_vocabulary_text_is_refused():
     without(contract_text, "hostedUse", "no")
     contract = parse_training_contract(yaml.safe_dump(contract_text))
     with pytest.raises(ValueError, match=r"training model 'm'.*obligation 'attribution' has no text"):
-        parse_catalog(CATALOG_HEAD + "  - {id: m, name: M, licence: {obligations: [attribution]}}\n", contract)
+        parse_catalog(CATALOG_HEAD + f"  - {{id: m, name: M, {PIN}, licence: {{obligations: [attribution]}}}}\n", contract)
     with pytest.raises(ValueError, match=r"training model 'm'.*hosted use has no text"):
-        parse_catalog(CATALOG_HEAD + "  - {id: m, name: M, licence: {commercialHostedUse: 'no'}}\n", contract)
+        parse_catalog(CATALOG_HEAD + f"  - {{id: m, name: M, {PIN}, licence: {{commercialHostedUse: 'no'}}}}\n", contract)

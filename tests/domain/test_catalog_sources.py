@@ -1,12 +1,14 @@
 """Catalog model sources: a download URL is only accepted with its hash, over https."""
 
+import re
+
 import pytest
 
 from cvf_core.domain.catalog import parse_catalog
 
 
 def test_a_catalog_url_needs_its_hash_and_must_be_https():
-    base = "version: 1\ntracking_models:\n  - {id: a, name: A, checkpoint: a.pt, config: a.yaml, default: true, %s}\ntraining_models:\n  - {id: y, name: Y}\n"
+    base = "version: 1\ntracking_models:\n  - {id: a, name: A, checkpoint: a.pt, config: a.yaml, default: true, %s}\ntraining_models:\n  - {id: y, name: Y, weights: {file: y.pt, url: 'https://x.test/y.pt', sha256: '" + "c" * 64 + "'}}\n"
     with pytest.raises(ValueError, match="needs its 'sha256'"):
         parse_catalog(base % "url: https://x.test/a.pt")
     with pytest.raises(ValueError, match="https"):
@@ -69,7 +71,7 @@ def test_the_shipped_catalog_lists_the_segmentation_models():
     catalog = load_catalog()
     for size in "nsm":
         model = catalog.training_model(f"yolo26{size}-seg")
-        assert model.family == "ultralytics.segment" and model.weights is None
+        assert model.family == "ultralytics.segment" and model.weights.file == f"yolo26{size}-seg.pt"
     assert catalog.training_model("yolo26n").family == "ultralytics.detect"
 
 
@@ -90,7 +92,7 @@ def test_the_shipped_catalog_lists_the_classification_models():
     catalog = load_catalog()
     for size in "nsm":
         model = catalog.training_model(f"yolo26{size}-cls")
-        assert model.family == "ultralytics.classify" and model.weights is None and model.licence is None
+        assert model.family == "ultralytics.classify" and model.weights.file == f"yolo26{size}-cls.pt" and model.licence is None
     timm = [m for m in catalog.training_models if m.family == "timm.classify"]
     assert {m.id for m in timm} == set(TIMM_MODELS)
     for model in timm:
@@ -156,3 +158,16 @@ def test_a_timm_weights_file_must_be_safetensors():
 def test_a_timm_repository_name_must_start_with_a_word_character(repo):
     with pytest.raises(ValueError, match="t1"):
         _timm_catalog(f"https://huggingface.co/timm/{repo}/resolve/{COMMIT}/model.safetensors")
+
+
+def test_every_shipped_ultralytics_model_is_pinned_to_its_own_release_asset():
+    from cvf_core.domain.catalog import load_catalog
+
+    models = [m for m in load_catalog().training_models if m.family.startswith("ultralytics.")]
+    assert len(models) == 15
+    base = "https://github.com/ultralytics/assets/releases/download/v8.4.0/"
+    for model in models:
+        assert model.weights.file == f"{model.id}.pt"
+        assert model.weights.url == base + model.weights.file
+        assert re.fullmatch(r"[0-9a-f]{64}", model.weights.sha256)
+    assert len({m.weights.sha256 for m in models}) == 15
