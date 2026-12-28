@@ -57,6 +57,7 @@ workloads:
         - { container: dataset-versions, prefix: "{version_prefix}", only: ["masks/"], when: dataset_masks }
         - { container: datasets, prefix: "{dataset_job_id}/", unless: version_prefix }
         - { container: videos, blob: "{source_video.key}" }
+        - { container: dataset-versions, blob: "{source_video.key}" }   # a deleted job's kept copy of the video
       write:
         - { container: training, prefix: "{run_id}/" }
   model.export:                       # weights -> another format; {run_id} here is the export id, never a training-run key
