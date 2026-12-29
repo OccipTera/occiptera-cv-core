@@ -41,6 +41,24 @@ def test_a_frame_past_the_end_is_named(tmp_path, video):
         cut_frames(video, [1, 99], tmp_path / "out")
 
 
+def test_missing_ok_leaves_out_the_frames_past_the_end(tmp_path, video):
+    ticks = []
+    written = cut_frames(video, [1, 99], tmp_path / "out", lambda done, total: ticks.append((done, total)), missing_ok=True)
+    assert written == 1
+    assert [path.name for path in (tmp_path / "out").iterdir()] == ["000001.jpg"]
+    assert ticks == [(1, 2)]
+
+
+def test_missing_ok_changes_nothing_when_every_frame_is_there(tmp_path, video):
+    assert cut_frames(video, [0, FRAMES - 1], tmp_path / "out", missing_ok=True) == 2
+
+
+def test_missing_ok_still_refuses_a_bad_frame_list(tmp_path, video):
+    with pytest.raises(ValueError):
+        cut_frames(video, [1, 1], tmp_path / "out", missing_ok=True)
+    assert not (tmp_path / "out").exists()
+
+
 def test_a_video_that_cannot_be_opened(tmp_path):
     with pytest.raises(RuntimeError, match="Could not open"):
         cut_frames(tmp_path / "nope.avi", [0], tmp_path / "out")
