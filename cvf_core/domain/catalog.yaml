@@ -34,10 +34,12 @@ tracking_models:
 # weights: {file, url, sha256} (https url, pinned digest). Every Ultralytics model pins its file in the
 # ultralytics/assets release v8.4.0 (the release that holds the yolo26 files); recompute the digest when a
 # model is added. A timm model pins a Hugging Face commit; refresh the pins with scripts/pin_timm_weights.py.
+# 'hint' (optional, 1 to 60 characters) compares the models of one family by size only; it states no number that was not measured.
 training_models:
   - id: yolo26n
     name: yolo26n
     family: ultralytics.detect
+    hint: Smallest and fastest
     weights:
       file: yolo26n.pt
       url: https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26n.pt
@@ -45,6 +47,7 @@ training_models:
   - id: yolo26s
     name: yolo26s
     family: ultralytics.detect
+    hint: Middle size
     weights:
       file: yolo26s.pt
       url: https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26s.pt
@@ -52,6 +55,7 @@ training_models:
   - id: yolo26m
     name: yolo26m
     family: ultralytics.detect
+    hint: Largest and slowest
     weights:
       file: yolo26m.pt
       url: https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26m.pt
@@ -59,6 +63,7 @@ training_models:
   - id: yolov8n
     name: yolov8n
     family: ultralytics.detect
+    hint: Smallest and fastest
     weights:
       file: yolov8n.pt
       url: https://github.com/ultralytics/assets/releases/download/v8.4.0/yolov8n.pt
@@ -66,6 +71,7 @@ training_models:
   - id: yolov8s
     name: yolov8s
     family: ultralytics.detect
+    hint: Middle size
     weights:
       file: yolov8s.pt
       url: https://github.com/ultralytics/assets/releases/download/v8.4.0/yolov8s.pt
@@ -73,6 +79,7 @@ training_models:
   - id: yolov8m
     name: yolov8m
     family: ultralytics.detect
+    hint: Largest and slowest
     weights:
       file: yolov8m.pt
       url: https://github.com/ultralytics/assets/releases/download/v8.4.0/yolov8m.pt
@@ -80,6 +87,7 @@ training_models:
   - id: yolo26n-seg
     name: yolo26n-seg
     family: ultralytics.segment
+    hint: Smallest and fastest
     weights:
       file: yolo26n-seg.pt
       url: https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26n-seg.pt
@@ -87,6 +95,7 @@ training_models:
   - id: yolo26s-seg
     name: yolo26s-seg
     family: ultralytics.segment
+    hint: Middle size
     weights:
       file: yolo26s-seg.pt
       url: https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26s-seg.pt
@@ -94,6 +103,7 @@ training_models:
   - id: yolo26m-seg
     name: yolo26m-seg
     family: ultralytics.segment
+    hint: Largest and slowest
     weights:
       file: yolo26m-seg.pt
       url: https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26m-seg.pt
@@ -101,6 +111,7 @@ training_models:
   - id: yolo26n-obb
     name: yolo26n-obb
     family: ultralytics.obb
+    hint: Smallest and fastest
     weights:
       file: yolo26n-obb.pt
       url: https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26n-obb.pt
@@ -108,6 +119,7 @@ training_models:
   - id: yolo26s-obb
     name: yolo26s-obb
     family: ultralytics.obb
+    hint: Middle size
     weights:
       file: yolo26s-obb.pt
       url: https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26s-obb.pt
@@ -115,6 +127,7 @@ training_models:
   - id: yolo26m-obb
     name: yolo26m-obb
     family: ultralytics.obb
+    hint: Largest and slowest
     weights:
       file: yolo26m-obb.pt
       url: https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26m-obb.pt
@@ -122,6 +135,7 @@ training_models:
   - id: yolo26n-cls
     name: yolo26n-cls
     family: ultralytics.classify
+    hint: Smallest and fastest
     weights:
       file: yolo26n-cls.pt
       url: https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26n-cls.pt
@@ -129,6 +143,7 @@ training_models:
   - id: yolo26s-cls
     name: yolo26s-cls
     family: ultralytics.classify
+    hint: Middle size
     weights:
       file: yolo26s-cls.pt
       url: https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26s-cls.pt
@@ -136,6 +151,7 @@ training_models:
   - id: yolo26m-cls
     name: yolo26m-cls
     family: ultralytics.classify
+    hint: Largest and slowest
     weights:
       file: yolo26m-cls.pt
       url: https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26m-cls.pt
@@ -143,6 +159,7 @@ training_models:
   - id: rfdetr-nano
     name: RF-DETR Nano
     family: rfdetr.detect
+    hint: Smallest and fastest
     weights:
       file: rf-detr-nano.pth
       url: https://repo.roboflow.com/rfdetr/nano_coco/checkpoint_best_regular.pth
@@ -150,6 +167,7 @@ training_models:
   - id: rfdetr-small
     name: RF-DETR Small
     family: rfdetr.detect
+    hint: Second smallest
     weights:
       file: rf-detr-small.pth
       url: https://repo.roboflow.com/rfdetr/small_coco/checkpoint_best_regular.pth
@@ -157,6 +175,7 @@ training_models:
   - id: rfdetr-medium
     name: RF-DETR Medium
     family: rfdetr.detect
+    hint: Second largest
     weights:
       file: rf-detr-medium.pth
       url: https://repo.roboflow.com/rfdetr/medium_coco/checkpoint_best_regular.pth
@@ -164,6 +183,7 @@ training_models:
   - id: rfdetr-large
     name: RF-DETR Large
     family: rfdetr.detect
+    hint: Largest and slowest
     weights:
       file: rf-detr-large-2026.pth
       url: https://repo.roboflow.com/rfdetr/rf-detr-large-2026.pth
@@ -171,6 +191,7 @@ training_models:
   - id: rfdetr-seg-nano
     name: RF-DETR Seg Nano
     family: rfdetr.segment
+    hint: Smallest and fastest
     weights:
       file: rf-detr-seg-nano.pt
       url: https://repo.roboflow.com/rfdetr/rf-detr-seg-n-ft.pth
@@ -180,6 +201,7 @@ training_models:
   - id: rfdetr-seg-small
     name: RF-DETR Seg Small
     family: rfdetr.segment
+    hint: Second smallest
     weights:
       file: rf-detr-seg-small.pt
       url: https://repo.roboflow.com/rfdetr/rf-detr-seg-s-ft.pth
@@ -189,6 +211,7 @@ training_models:
   - id: rfdetr-seg-medium
     name: RF-DETR Seg Medium
     family: rfdetr.segment
+    hint: Mid-size, smaller than Large
     weights:
       file: rf-detr-seg-medium.pt
       url: https://repo.roboflow.com/rfdetr/rf-detr-seg-m-ft.pth
@@ -198,6 +221,7 @@ training_models:
   - id: rfdetr-seg-large
     name: RF-DETR Seg Large
     family: rfdetr.segment
+    hint: Mid-size, larger than Medium
     weights:
       file: rf-detr-seg-large.pt
       url: https://repo.roboflow.com/rfdetr/rf-detr-seg-l-ft.pth
@@ -207,6 +231,7 @@ training_models:
   - id: rfdetr-seg-xlarge
     name: RF-DETR Seg XLarge
     family: rfdetr.segment
+    hint: Second largest
     weights:
       file: rf-detr-seg-xlarge.pt
       url: https://repo.roboflow.com/rfdetr/rf-detr-seg-xl-ft.pth
@@ -216,6 +241,7 @@ training_models:
   - id: rfdetr-seg-2xlarge
     name: RF-DETR Seg 2XLarge
     family: rfdetr.segment
+    hint: Largest and slowest
     weights:
       file: rf-detr-seg-xxlarge.pt
       url: https://repo.roboflow.com/rfdetr/rf-detr-seg-2xl-ft.pth
@@ -225,6 +251,7 @@ training_models:
   - id: timm-efficientnet-b0
     name: EfficientNet-B0 (timm)
     family: timm.classify
+    hint: Smallest and fastest
     weights:
       file: efficientnet_b0.ra_in1k.safetensors
       url: https://huggingface.co/timm/efficientnet_b0.ra_in1k/resolve/1b5383e5f79cc0f7fc067e372f8f26a5fa73f26a/model.safetensors
@@ -233,6 +260,7 @@ training_models:
   - id: timm-convnext-tiny
     name: ConvNeXt-Tiny (timm)
     family: timm.classify
+    hint: Largest of the three
     weights:
       file: convnext_tiny.fb_in22k_ft_in1k.safetensors
       url: https://huggingface.co/timm/convnext_tiny.fb_in22k_ft_in1k/resolve/bc48a87f119bae1b06418f5340bfa97ef75d4609/model.safetensors
@@ -241,6 +269,7 @@ training_models:
   - id: timm-vit-small
     name: ViT-Small (timm)
     family: timm.classify
+    hint: Larger than EfficientNet-B0
     weights:
       file: vit_small_patch16_224.augreg_in21k_ft_in1k.safetensors
       url: https://huggingface.co/timm/vit_small_patch16_224.augreg_in21k_ft_in1k/resolve/7e2c55630205e1266030f18370f4c6ed1a514b52/model.safetensors

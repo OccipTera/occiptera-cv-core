@@ -171,3 +171,41 @@ def test_every_shipped_ultralytics_model_is_pinned_to_its_own_release_asset():
         assert model.weights.url == base + model.weights.file
         assert re.fullmatch(r"[0-9a-f]{64}", model.weights.sha256)
     assert len({m.weights.sha256 for m in models}) == 15
+
+
+# ---------------------------------------------------------------------------------------------
+# Size hints
+# ---------------------------------------------------------------------------------------------
+
+def test_a_hint_is_read_and_an_absent_one_gives_none():
+    contract = _stub_contract("framework")
+    model = parse_catalog(CATALOG_HEAD + "  - {id: s1, name: S1, family: test.stub, hint: Smallest and fastest}\n", contract).training_model("s1")
+    assert model.hint == "Smallest and fastest"
+    assert parse_catalog(CATALOG_HEAD + "  - {id: s1, name: S1, family: test.stub}\n", contract).training_model("s1").hint is None
+
+
+def test_a_hint_of_60_characters_is_accepted():
+    contract = _stub_contract("framework")
+    model = parse_catalog(CATALOG_HEAD + f"  - {{id: s1, name: S1, family: test.stub, hint: {'a' * 60}}}\n", contract).training_model("s1")
+    assert model.hint == "a" * 60
+
+
+def test_a_hint_must_be_plain_text_of_1_to_60_characters():
+    contract = _stub_contract("framework")
+    bad = {
+        "61 characters": "hint: " + "a" * 61,
+        "empty": "hint: ''",
+        "blank": "hint: '   '",
+        "a number": "hint: 42",
+        "a newline": 'hint: "a\\nb"',
+    }
+    for name, hint in bad.items():
+        with pytest.raises(ValueError, match="'hint' must be plain text of 1 to 60 characters"):
+            parse_catalog(CATALOG_HEAD + f"  - {{id: s1, name: S1, family: test.stub, {hint}}}\n", contract)
+
+
+def test_every_shipped_base_model_has_a_hint():
+    from cvf_core.domain.catalog import load_catalog
+
+    for model in load_catalog().training_models:
+        assert model.hint and model.hint.isprintable() and 1 <= len(model.hint) <= 60
