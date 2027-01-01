@@ -39,7 +39,7 @@ training_models:
   - id: yolo26n
     name: yolo26n
     family: ultralytics.detect
-    hint: Smallest and fastest
+    hint: Smallest of YOLO26
     weights:
       file: yolo26n.pt
       url: https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26n.pt
@@ -47,7 +47,7 @@ training_models:
   - id: yolo26s
     name: yolo26s
     family: ultralytics.detect
-    hint: Middle size
+    hint: Middle size of YOLO26
     weights:
       file: yolo26s.pt
       url: https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26s.pt
@@ -55,7 +55,7 @@ training_models:
   - id: yolo26m
     name: yolo26m
     family: ultralytics.detect
-    hint: Largest and slowest
+    hint: Largest of YOLO26
     weights:
       file: yolo26m.pt
       url: https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26m.pt
@@ -63,7 +63,7 @@ training_models:
   - id: yolov8n
     name: yolov8n
     family: ultralytics.detect
-    hint: Smallest and fastest
+    hint: Smallest of YOLOv8, older generation
     weights:
       file: yolov8n.pt
       url: https://github.com/ultralytics/assets/releases/download/v8.4.0/yolov8n.pt
@@ -71,7 +71,7 @@ training_models:
   - id: yolov8s
     name: yolov8s
     family: ultralytics.detect
-    hint: Middle size
+    hint: Middle size of YOLOv8, older generation
     weights:
       file: yolov8s.pt
       url: https://github.com/ultralytics/assets/releases/download/v8.4.0/yolov8s.pt
@@ -79,7 +79,7 @@ training_models:
   - id: yolov8m
     name: yolov8m
     family: ultralytics.detect
-    hint: Largest and slowest
+    hint: Largest of YOLOv8, older generation
     weights:
       file: yolov8m.pt
       url: https://github.com/ultralytics/assets/releases/download/v8.4.0/yolov8m.pt
