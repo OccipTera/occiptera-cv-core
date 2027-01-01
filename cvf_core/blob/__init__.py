@@ -18,7 +18,7 @@ from cvf_core.blob.client import (
     BlobStorageError,
     RangeStream,
 )
-from cvf_core.blob.staging import StagingArea
+from cvf_core.blob.staging import StagingArea, StagingLimitExceeded
 from cvf_core.settings import HasBlobSettings
 
 
@@ -34,5 +34,6 @@ __all__ = [
     "BlobClient",
     "BlobStorageError",
     "StagingArea",
+    "StagingLimitExceeded",
     "build_blob_client",
 ]

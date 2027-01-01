@@ -115,3 +115,16 @@ def test_the_dataset_health_tunables_and_their_bounds():
     reference = render_reference()
     for env in ("HEALTH_AUTO_START", "HEALTH_MAX_ACTIVE_PER_USER", "HEALTH_MAX_FAILED_PER_VERSION", "HEALTH_MAX_SECONDS"):
         assert f"`{env}`" in reference
+
+
+def test_the_dataset_health_staging_caps_are_tunables_with_bounds():
+    t = load_tunables({})
+    assert (t.health_max_staged_files, t.health_max_staged_bytes) == (50_000, 512 * 1024**2)
+    changed = load_tunables({"HEALTH_MAX_STAGED_FILES": "1000", "HEALTH_MAX_STAGED_BYTES": str(2 * 1024**3)})
+    assert (changed.health_max_staged_files, changed.health_max_staged_bytes) == (1000, 2 * 1024**3)
+    for name, bad in (("HEALTH_MAX_STAGED_FILES", "10"), ("HEALTH_MAX_STAGED_FILES", "2000000"),
+                      ("HEALTH_MAX_STAGED_BYTES", "1000"), ("HEALTH_MAX_STAGED_BYTES", str(32 * 1024**3))):
+        with pytest.raises(Exception, match=name):
+            load_tunables({name: bad})
+    reference = render_reference()
+    assert "`HEALTH_MAX_STAGED_FILES`" in reference and "`HEALTH_MAX_STAGED_BYTES`" in reference

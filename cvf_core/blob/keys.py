@@ -207,6 +207,104 @@ def training_prediction_key(run_id: str, index: int) -> str:
     return f"{run_id}/results/predictions/{index}.jpg"
 
 
+# An evaluation's id (the dispatch attempt id) and the training run it scores. Both are fixed shapes: a key is never
+# built from an id that is not an exact match, so a record or a document of one evaluation cannot name another's.
+EVALUATION_ID = re.compile(r"ev_[0-9a-f]{16}")
+TRAINING_RUN_ID = re.compile(r"train-[0-9a-f]{32}")
+# Frames an evaluation keeps next to its document (its worst frames); equal to ``evaluation.MAX_WORST_FRAMES``.
+MAX_EVALUATION_FRAMES = 24
+
+
+def _evaluation_ids(job_id: str, evaluation_id: str) -> None:
+    _plain_id(job_id, "job id")
+    if not isinstance(evaluation_id, str) or not EVALUATION_ID.fullmatch(evaluation_id):
+        raise ValueError("Invalid evaluation id")
+
+
+def evaluation_record_key(job_id: str, evaluation_id: str) -> str:
+    """Key of the API's record of one evaluation (``evaluations/{job_id}/{evaluation_id}.json``), in the training container.
+
+    It sits beside the evaluation's own folder, never inside it, so no run's write scope reaches it.
+    """
+    _evaluation_ids(job_id, evaluation_id)
+    return f"evaluations/{job_id}/{evaluation_id}.json"
+
+
+def evaluation_prefix(job_id: str, evaluation_id: str) -> str:
+    """Prefix an evaluation writes under (``evaluations/{job_id}/{evaluation_id}/``)."""
+    _evaluation_ids(job_id, evaluation_id)
+    return f"evaluations/{job_id}/{evaluation_id}/"
+
+
+def evaluation_document_key(job_id: str, evaluation_id: str) -> str:
+    """Key of an evaluation's result document (``evaluations/{job_id}/{evaluation_id}/evaluation.json``)."""
+    return f"{evaluation_prefix(job_id, evaluation_id)}evaluation.json"
+
+
+def evaluation_frame_key(job_id: str, evaluation_id: str, index: int) -> str:
+    """Key of one worst-frame picture (``.../frames/{index}.jpg``), the index a whole number from 1 to 24."""
+    prefix = evaluation_prefix(job_id, evaluation_id)
+    if isinstance(index, bool) or not isinstance(index, int) or not 1 <= index <= MAX_EVALUATION_FRAMES:
+        raise ValueError(f"an index is a whole number from 1 to {MAX_EVALUATION_FRAMES}")
+    return f"{prefix}frames/{index}.jpg"
+
+
+# A prediction's id (the dispatch attempt id) and the job its model was trained from. Both are fixed shapes: a key is
+# never built from an id that is not an exact match, so a record or a document of one prediction cannot name another's.
+PREDICTION_ID = re.compile(r"pr_[0-9a-f]{16}")
+
+
+def _prediction_ids(job_id: str, prediction_id: str) -> None:
+    _plain_id(job_id, "job id")
+    if not isinstance(prediction_id, str) or not PREDICTION_ID.fullmatch(prediction_id):
+        raise ValueError("Invalid prediction id")
+
+
+def prediction_record_key(job_id: str, prediction_id: str) -> str:
+    """Key of the API's record of one prediction (``predictions/{job_id}/{prediction_id}.json``), in the training container.
+
+    It sits beside the prediction's own folder, never inside it, so no run's write scope reaches it.
+    """
+    _prediction_ids(job_id, prediction_id)
+    return f"predictions/{job_id}/{prediction_id}.json"
+
+
+def prediction_image_key(job_id: str, prediction_id: str) -> str:
+    """Key of the picture a prediction was run on (``predictions/{job_id}/{prediction_id}.img``), uploaded by the user.
+
+    Like the record, it is outside the prediction's own write prefix.
+    """
+    _prediction_ids(job_id, prediction_id)
+    return f"predictions/{job_id}/{prediction_id}.img"
+
+
+def prediction_prefix(job_id: str, prediction_id: str) -> str:
+    """Prefix a prediction writes under (``predictions/{job_id}/{prediction_id}/``)."""
+    _prediction_ids(job_id, prediction_id)
+    return f"predictions/{job_id}/{prediction_id}/"
+
+
+def prediction_document_key(job_id: str, prediction_id: str) -> str:
+    """Key of a prediction's result document (``.../prediction.json``)."""
+    return f"{prediction_prefix(job_id, prediction_id)}prediction.json"
+
+
+def prediction_picture_key(job_id: str, prediction_id: str) -> str:
+    """Key of a prediction's sample picture (``.../picture.jpg``)."""
+    return f"{prediction_prefix(job_id, prediction_id)}picture.jpg"
+
+
+def prediction_source_key(source_job_id: str, job_id: str, prediction_id: str) -> str:
+    """Key of the marker that says a prediction was run on a job's own video (``prediction-sources/{source_job_id}/{job_id}/{prediction_id}``).
+
+    It names the job the prediction came from as well as the job that owns it, so a marker of one job never sits
+    under another's folder.
+    """
+    _plain_id(source_job_id, "job id")
+    _prediction_ids(job_id, prediction_id)
+    return f"prediction-sources/{source_job_id}/{job_id}/{prediction_id}"
+
+
 def normalize_video_id(path_or_url: str) -> str:
     """Reduce a stored video reference to its bare filename (the video_id).
 
@@ -245,5 +343,19 @@ __all__ = [
     "training_key",
     "training_results_key",
     "training_prediction_key",
+    "EVALUATION_ID",
+    "TRAINING_RUN_ID",
+    "MAX_EVALUATION_FRAMES",
+    "evaluation_record_key",
+    "evaluation_prefix",
+    "evaluation_document_key",
+    "evaluation_frame_key",
+    "PREDICTION_ID",
+    "prediction_record_key",
+    "prediction_image_key",
+    "prediction_prefix",
+    "prediction_document_key",
+    "prediction_picture_key",
+    "prediction_source_key",
     "normalize_video_id",
 ]

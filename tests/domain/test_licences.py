@@ -213,14 +213,18 @@ CATALOG_HEAD = (
 )
 
 
+# The shipped contract's ultralytics families take 'weights: catalog', so every model in these inline catalogues is pinned.
+PIN = "weights: {file: m.pt, url: 'https://x.test/m.pt', sha256: '" + "b" * 64 + "'}"
+
+
 def _catalog(*lines):
     return parse_catalog(CATALOG_HEAD + "\n".join(lines) + "\n")
 
 
 def test_a_model_override_is_merged_with_the_family_and_the_rest_is_kept(contract, monkeypatch):
     cat = _catalog(
-        "  - {id: plain, name: P}",
-        "  - id: special", "    name: S",
+        f"  - {{id: plain, name: P, {PIN}}}",
+        "  - id: special", "    name: S", f"    {PIN}",
         "    licence: {code: LicenseRef-Special, commercialHostedUse: 'yes', warning: Read the terms}",
     )
     monkeypatch.setattr(catalog_module, "load_catalog", lambda: cat)
@@ -243,13 +247,15 @@ def test_a_model_override_is_merged_with_the_family_and_the_rest_is_kept(contrac
 ])
 def test_a_bad_model_override_is_refused_when_the_catalogue_is_read(override, text):
     with pytest.raises(ValueError, match=text):
-        _catalog(f"  - {{id: m, name: M, licence: {override}}}")
+        _catalog(f"  - {{id: m, name: M, {PIN}, licence: {override}}}")
 
 
 def test_a_bad_model_tier_is_refused_and_a_licensed_model_makes_the_effective_tier_licensed(monkeypatch):
     with pytest.raises(ValueError, match=r"training model 'm'.*'tier' must be one of"):
-        _catalog("  - {id: m, name: M, tier: premium}")
-    cat = _catalog("  - {id: free-one, name: F}", "  - {id: locked, name: L, tier: licensed}", "  - {id: explicit, name: E, tier: free}")
+        _catalog(f"  - {{id: m, name: M, {PIN}, tier: premium}}")
+    cat = _catalog(
+        f"  - {{id: free-one, name: F, {PIN}}}", f"  - {{id: locked, name: L, {PIN}, tier: licensed}}", f"  - {{id: explicit, name: E, {PIN}, tier: free}}",
+    )
     monkeypatch.setattr(catalog_module, "load_catalog", lambda: cat)
     assert [effective_tier(m) for m in ("free-one", "locked", "explicit")] == ["free", "licensed", "free"]
 
@@ -260,17 +266,26 @@ def test_a_licensed_family_makes_every_model_of_it_licensed(monkeypatch):
 
     locked = _contract(lock)
     monkeypatch.setattr("cvf_core.domain.training_contract.load_training_contract", lambda: locked)
-    cat = _catalog("  - {id: m, name: M}", "  - {id: s, name: S, tier: free}")
+    cat = _catalog(f"  - {{id: m, name: M, {PIN}}}", f"  - {{id: s, name: S, {PIN}, tier: free}}")
     monkeypatch.setattr(catalog_module, "load_catalog", lambda: cat)
     assert effective_tier("m") == effective_tier("s") == "licensed"
 
 
 def test_the_shipped_catalogue_has_no_overrides_and_effective_licence_is_the_familys(contract):
     data = yaml.safe_load(CATALOG_PATH.read_text(encoding="utf-8"))
-    assert len(data["training_models"]) == 13
-    assert not any("licence" in m or "tier" in m for m in data["training_models"])
+    assert len(data["training_models"]) == 28
+    # Only the timm models (each names its Hub card) and the RF-DETR segmentation sizes (each records its own
+    # Apache-2.0 check) override the licence; none changes the tier.
+    assert {m["id"] for m in data["training_models"] if "licence" in m} == {
+        "timm-efficientnet-b0", "timm-convnext-tiny", "timm-vit-small",
+        "rfdetr-seg-nano", "rfdetr-seg-small", "rfdetr-seg-medium", "rfdetr-seg-large", "rfdetr-seg-xlarge", "rfdetr-seg-2xlarge",
+    }
+    assert not any("tier" in m for m in data["training_models"])
+    assert effective_licence("yolo26s-cls") == contract.family("ultralytics.classify").licence
     assert effective_licence("yolo26n") == contract.family(DETECT).licence
     assert effective_licence("yolo26n-seg") == contract.family(SEGMENT).licence
+    assert effective_licence("yolo26n-obb") == contract.family("ultralytics.obb").licence
+    assert effective_tier("yolo26m-obb") == "free"
     assert effective_tier("yolo26n") == "free"
 
 
@@ -290,7 +305,7 @@ def test_licence_files_hold_the_record_and_the_text_for_every_current_model():
 
     for model_id in load_catalog().training_model_ids:
         files = licence_files(model_id, "run-1")
-        text, digest = ("Apache-2.0.txt", APACHE_SHA256) if model_id.startswith("rfdetr-") else ("AGPL-3.0-only.txt", AGPL_SHA256)
+        text, digest = ("Apache-2.0.txt", APACHE_SHA256) if model_id.startswith(("rfdetr-", "timm-")) else ("AGPL-3.0-only.txt", AGPL_SHA256)
         assert sorted(files) == sorted([text, "licence.json"]), model_id
         assert hashlib.sha256(files[text]).hexdigest() == digest
         record = json.loads(files["licence.json"])
@@ -363,9 +378,9 @@ def test_an_override_whose_values_have_no_vocabulary_text_is_refused():
 
     contract_text = yaml.safe_load(CONTRACT_TEXT)
     without(contract_text, "obligations", "attribution")
-    without(contract_text, "hostedUse", "unknown")
+    without(contract_text, "hostedUse", "no")
     contract = parse_training_contract(yaml.safe_dump(contract_text))
     with pytest.raises(ValueError, match=r"training model 'm'.*obligation 'attribution' has no text"):
-        parse_catalog(CATALOG_HEAD + "  - {id: m, name: M, licence: {obligations: [attribution]}}\n", contract)
+        parse_catalog(CATALOG_HEAD + f"  - {{id: m, name: M, {PIN}, licence: {{obligations: [attribution]}}}}\n", contract)
     with pytest.raises(ValueError, match=r"training model 'm'.*hosted use has no text"):
-        parse_catalog(CATALOG_HEAD + "  - {id: m, name: M, licence: {commercialHostedUse: unknown}}\n", contract)
+        parse_catalog(CATALOG_HEAD + f"  - {{id: m, name: M, {PIN}, licence: {{commercialHostedUse: 'no'}}}}\n", contract)

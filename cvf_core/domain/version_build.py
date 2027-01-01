@@ -20,10 +20,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from PIL import Image
-
 from cvf_core.blob import keys
 from cvf_core.domain import corrections
+from cvf_core.domain.mask_io import read_mask_size
 from cvf_core.domain.training_prep import effective_label_text
 
 _LABEL = re.compile(r"^labels/(\d{6})\.txt$")
@@ -115,10 +114,14 @@ def build_version(
                     blob.download(dataset_container, keys.dataset_key(job_id, f"masks/{key}_obj{oid}.png"), root / "masks" / f"{key}_obj{oid}.png")
                 w, h = size_box["size"]
                 if not (w and h):
-                    first = next(iter(sorted((root / "masks").glob("*.png"))), None)
-                    if first is not None:
-                        with Image.open(first) as image:
-                            size_box["size"] = w, h = image.size
+                    mask_files = sorted((root / "masks").glob("*.png"))
+                    found = next((s for s in map(read_mask_size, mask_files) if s), None)
+                    if found:
+                        size_box["size"] = w, h = found
+                    elif mask_files:
+                        # Every mask is unusable, so the frame size is unknown and the boxes cannot be
+                        # applied: leave the frame out rather than publish its unedited label.
+                        return frame, False, Counter()
                 effective = effective_label_text(root, root / "labels" / f"{key}.txt", overrides, exclusions, w, h)
             if effective is None:
                 return frame, False, Counter()

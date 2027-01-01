@@ -1,12 +1,14 @@
 """Catalog model sources: a download URL is only accepted with its hash, over https."""
 
+import re
+
 import pytest
 
 from cvf_core.domain.catalog import parse_catalog
 
 
 def test_a_catalog_url_needs_its_hash_and_must_be_https():
-    base = "version: 1\ntracking_models:\n  - {id: a, name: A, checkpoint: a.pt, config: a.yaml, default: true, %s}\ntraining_models:\n  - {id: y, name: Y}\n"
+    base = "version: 1\ntracking_models:\n  - {id: a, name: A, checkpoint: a.pt, config: a.yaml, default: true, %s}\ntraining_models:\n  - {id: y, name: Y, weights: {file: y.pt, url: 'https://x.test/y.pt', sha256: '" + "c" * 64 + "'}}\n"
     with pytest.raises(ValueError, match="needs its 'sha256'"):
         parse_catalog(base % "url: https://x.test/a.pt")
     with pytest.raises(ValueError, match="https"):
@@ -69,5 +71,103 @@ def test_the_shipped_catalog_lists_the_segmentation_models():
     catalog = load_catalog()
     for size in "nsm":
         model = catalog.training_model(f"yolo26{size}-seg")
-        assert model.family == "ultralytics.segment" and model.weights is None
+        assert model.family == "ultralytics.segment" and model.weights.file == f"yolo26{size}-seg.pt"
     assert catalog.training_model("yolo26n").family == "ultralytics.detect"
+
+
+# ---------------------------------------------------------------------------------------------
+# Classification models
+# ---------------------------------------------------------------------------------------------
+
+TIMM_MODELS = {
+    "timm-efficientnet-b0": ("EfficientNet-B0 (timm)", "efficientnet_b0.ra_in1k"),
+    "timm-convnext-tiny": ("ConvNeXt-Tiny (timm)", "convnext_tiny.fb_in22k_ft_in1k"),
+    "timm-vit-small": ("ViT-Small (timm)", "vit_small_patch16_224.augreg_in21k_ft_in1k"),
+}
+
+
+def test_the_shipped_catalog_lists_the_classification_models():
+    from cvf_core.domain.catalog import TIMM_WEIGHTS_URL, load_catalog
+
+    catalog = load_catalog()
+    for size in "nsm":
+        model = catalog.training_model(f"yolo26{size}-cls")
+        assert model.family == "ultralytics.classify" and model.weights.file == f"yolo26{size}-cls.pt" and model.licence is None
+    timm = [m for m in catalog.training_models if m.family == "timm.classify"]
+    assert {m.id for m in timm} == set(TIMM_MODELS)
+    for model in timm:
+        name, repo = TIMM_MODELS[model.id]
+        assert model.name == name
+        assert model.weights.file == f"{repo}.safetensors"
+        assert TIMM_WEIGHTS_URL.fullmatch(model.weights.url) and model.weights.url.startswith(f"https://huggingface.co/timm/{repo}/resolve/")
+        assert len(model.weights.sha256) == 64
+    assert len([m for m in catalog.training_models if m.family == "ultralytics.classify"]) == 3
+
+
+def test_each_timm_model_names_its_card_in_its_licence():
+    from cvf_core.domain.licences import effective_licence
+
+    for model_id, (_name, repo) in TIMM_MODELS.items():
+        licence = effective_licence(model_id)
+        assert licence.weights == "Apache-2.0" and licence.source == f"https://huggingface.co/timm/{repo}"
+        assert licence.code == "Apache-2.0" and "ImageNet" in licence.warning
+    assert effective_licence("yolo26n-cls").code == "AGPL-3.0-only"
+
+
+COMMIT = "a" * 40
+
+
+def _timm_catalog(url=None, file="m.safetensors"):
+    from cvf_core.domain.training_contract import load_training_contract
+
+    url = url or f"https://huggingface.co/timm/m/resolve/{COMMIT}/model.safetensors"
+    text = CATALOG_HEAD + f"  - {{id: t1, name: T, family: timm.classify, weights: {{file: {file}, url: '{url}', sha256: '{'c' * 64}'}}}}\n"
+    return parse_catalog(text, load_training_contract())
+
+
+def test_a_timm_model_pinned_to_a_commit_is_accepted():
+    assert _timm_catalog().training_model("t1").weights.url.endswith("/model.safetensors")
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://huggingface.co/timm/m/resolve/main/model.safetensors",
+        f"https://huggingface.co/timm/m/resolve/{'a' * 39}/model.safetensors",
+        f"https://huggingface.co/timm/m/resolve/{'A' * 40}/model.safetensors",
+        f"https://huggingface.co/timm/m/resolve/{COMMIT}/pytorch_model.bin",
+        f"https://huggingface.co/other/m/resolve/{COMMIT}/model.safetensors",
+        f"https://example.test/timm/m/resolve/{COMMIT}/model.safetensors",
+        f"https://huggingface.co.evil.test/timm/m/resolve/{COMMIT}/model.safetensors",
+        f"https://huggingface.co/timm/m/resolve/{COMMIT}/model.safetensors?download=1",
+        f"https://huggingface.co/timm/a/b/resolve/{COMMIT}/model.safetensors",
+        f"http://huggingface.co/timm/m/resolve/{COMMIT}/model.safetensors",
+    ],
+)
+def test_a_timm_url_that_is_not_a_pinned_hub_file_is_refused(url):
+    with pytest.raises(ValueError, match="t1"):
+        _timm_catalog(url)
+
+
+def test_a_timm_weights_file_must_be_safetensors():
+    with pytest.raises(ValueError, match=r"t1.*\.safetensors"):
+        _timm_catalog(file="m.pth")
+
+
+@pytest.mark.parametrize("repo", [".hidden", "-x", "..", "a/b"])
+def test_a_timm_repository_name_must_start_with_a_word_character(repo):
+    with pytest.raises(ValueError, match="t1"):
+        _timm_catalog(f"https://huggingface.co/timm/{repo}/resolve/{COMMIT}/model.safetensors")
+
+
+def test_every_shipped_ultralytics_model_is_pinned_to_its_own_release_asset():
+    from cvf_core.domain.catalog import load_catalog
+
+    models = [m for m in load_catalog().training_models if m.family.startswith("ultralytics.")]
+    assert len(models) == 15
+    base = "https://github.com/ultralytics/assets/releases/download/v8.4.0/"
+    for model in models:
+        assert model.weights.file == f"{model.id}.pt"
+        assert model.weights.url == base + model.weights.file
+        assert re.fullmatch(r"[0-9a-f]{64}", model.weights.sha256)
+    assert len({m.weights.sha256 for m in models}) == 15

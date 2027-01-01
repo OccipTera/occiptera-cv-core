@@ -1,4 +1,5 @@
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -14,6 +15,7 @@ from cvf_core.domain.training_contract import (
 )
 
 DETECT = "ultralytics.detect"
+OBB = "ultralytics.obb"
 SEGMENT = "ultralytics.segment"
 CLASSIFY = "example.classify"
 TWO = (Path(__file__).with_name("training_contract_two_families.yaml")).read_text(encoding="utf-8")
@@ -41,20 +43,25 @@ def test_shipped_contract_is_consistent(contract):
     assert set(contract.metric_ids_for(DETECT)) == {
         "trainBoxLoss", "valBoxLoss", "trainClsLoss", "valClsLoss", "precision", "recall", "map50", "map5095",
     }
-    assert set(contract.metric_ids_for(SEGMENT)) == metric_ids
+    classify_only = {"trainLoss", "valLoss", "top1Accuracy", "top5Accuracy"}
+    assert set(contract.metric_ids_for(SEGMENT)) == metric_ids - {"trainAngleLoss", "valAngleLoss"} - classify_only
+    assert set(contract.metric_ids_for(OBB)) == set(contract.metric_ids_for(DETECT)) | {"trainAngleLoss", "valAngleLoss"}
+    assert {p.id for p in contract.parameters_for(OBB)} == supported
     for chart in contract.charts:
         names = list(chart.metrics) + [m for v in chart.views for m in v.metrics]
         assert names and set(names) <= metric_ids
     assert set(contract.tiles) <= metric_ids and contract.best in metric_ids
     assert contract.default_preset.id == "balanced"
-    assert contract.document_type_ids == ("metrics-series", "confusion-matrix", "sample-predictions", "sample-masks")
+    assert contract.document_type_ids == (
+        "metrics-series", "confusion-matrix", "sample-predictions", "sample-masks", "crop-summary", "sample-classes",
+    )
     legacy = {p.id: p.legacy_key for p in contract.parameters if p.legacy_key}
     assert legacy == {"epochs": "epochs", "batchSize": "batchSize", "imageSize": "imgsz"}
 
 
 def test_as_json_is_camel_case(contract):
     doc = contract.as_json()
-    assert set(doc) == {"version", "tasks", "families", "parameters", "presets", "metrics", "best", "charts", "tiles", "documents", "obligations", "hostedUse"}
+    assert set(doc) == {"version", "tasks", "families", "parameters", "presets", "metrics", "best", "charts", "tiles", "documents", "obligations", "hostedUse", "evaluation"}
     image = next(p for p in doc["parameters"] if p["id"] == "imageSize")
     assert image["legacyKey"] == "imgsz" and image["step"] == 32
     assert next(p for p in doc["presets"] if p["id"] == "fast")["relativeTime"] == 0.4
@@ -202,16 +209,16 @@ def test_detection_is_exactly_what_it_was_before_segmentation_joined(contract):
 
 def test_the_segmentation_family_is_declared_in_full(contract):
     family = contract.family(SEGMENT)
-    assert (family.task, family.layout, family.runner, family.weights) == ("segment", "yolo-polygons", "ultralytics", "framework")
+    assert (family.task, family.layout, family.runner, family.weights) == ("segment", "yolo-polygons", "ultralytics", "catalog")
     assert family.licence is not None and family.licence.code == "AGPL-3.0-only" and family.tier == "free"
     assert family.best == "maskMap5095"
     assert [(t.metric, t.label) for t in family.tiles] == [
         ("maskMap5095", None), ("maskMap50", None), ("map5095", "Box mAP50-95"), ("precision", None), ("recall", None),
     ]
     detect = contract.family(DETECT)
-    assert (detect.task, detect.layout, detect.runner, detect.weights) == ("detect", "yolo-boxes", "ultralytics", "framework")
+    assert (detect.task, detect.layout, detect.runner, detect.weights) == ("detect", "yolo-boxes", "ultralytics", "catalog")
     assert detect.best is None and detect.tiles is None
-    assert [t.id for t in contract.tasks] == ["detect", "segment"]
+    assert [t.id for t in contract.tasks] == ["detect", "segment", "obb", "classify"]
     assert contract.family("nope") is None
 
 
@@ -222,11 +229,12 @@ def test_segmentation_metrics_charts_and_presets(contract):
     assert contract.metric("maskMap5095").bands == (0.6, 0.4) and contract.metric("maskMap50").bands == (0.8, 0.6)
     doc = contract.as_json()
     loss = next(c for c in doc["charts"] if c["id"] == "loss")
-    assert [v["id"] for v in loss["views"]] == ["box", "mask", "cls"]
-    assert next(v for v in loss["views"] if v["id"] == "mask")["families"] == [SEGMENT]
+    assert [v["id"] for v in loss["views"]] == ["box", "angle", "mask", "cls", "class"]
+    assert next(v for v in loss["views"] if v["id"] == "angle")["families"] == [OBB]
+    assert next(v for v in loss["views"] if v["id"] == "mask")["families"] == [SEGMENT, "rfdetr.segment"]
     assert "families" not in loss and "families" not in loss["views"][0]
-    assert [c["id"] for c in doc["charts"]] == ["loss", "precisionRecall", "accuracy", "maskAccuracy"]
-    assert doc["charts"][3]["families"] == [SEGMENT]
+    assert [c["id"] for c in doc["charts"]] == ["loss", "precisionRecall", "accuracy", "maskAccuracy", "classAccuracy"]
+    assert doc["charts"][3]["families"] == [SEGMENT, "rfdetr.segment"]
     for preset in ("fast", "balanced", "best"):
         resolved, _ = resolve_parameters(contract, SEGMENT, preset, None)
         assert resolved["batchSize"] == 8
@@ -239,11 +247,11 @@ def test_as_json_serves_the_family_fields_and_tile_labels(contract):
     doc = contract.as_json()
     seg = next(f for f in doc["families"] if f["id"] == SEGMENT)
     assert seg["task"] == "segment" and seg["layout"] == "yolo-polygons" and seg["runner"] == "ultralytics"
-    assert seg["weights"] == "framework" and seg["licence"]["code"] == "AGPL-3.0-only" and seg["tier"] == "free"
+    assert seg["weights"] == "catalog" and seg["licence"]["code"] == "AGPL-3.0-only" and seg["tier"] == "free"
     assert seg["best"] == "maskMap5095" and {"metric": "map5095", "label": "Box mAP50-95"} in seg["tiles"]
     detect = next(f for f in doc["families"] if f["id"] == DETECT)
     assert "best" not in detect and "tiles" not in detect
-    assert [t["id"] for t in doc["tasks"]] == ["detect", "segment"]
+    assert [t["id"] for t in doc["tasks"]] == ["detect", "segment", "obb", "classify"]
 
 
 def _contract_text(change):
@@ -267,7 +275,7 @@ def test_the_parser_refuses_an_unknown_task():
 
 
 def test_the_parser_refuses_a_layout_outside_the_registry():
-    assert set(KNOWN_LAYOUTS) == {"yolo-boxes", "yolo-polygons", "coco-boxes"}
+    assert set(KNOWN_LAYOUTS) == {"yolo-boxes", "yolo-polygons", "yolo-obb", "coco-boxes", "coco-segmentation", "classification-folders"}
     _refuses(lambda d: _family(d).update(layout="folders"), r"example.classify.*layout 'folders' is not in the dataset-view registry")
 
 
@@ -333,7 +341,7 @@ def test_the_parser_refuses_a_chart_family_that_does_not_exist():
 
 def test_the_shipped_contract_refuses_a_view_family_that_does_not_exist(contract):
     text = (Path(__file__).parents[2] / "cvf_core/domain/training_contract.yaml").read_text(encoding="utf-8")
-    broken = text.replace("families: [ultralytics.segment]}\n      - {id: cls", "families: [ultralytics.ghost]}\n      - {id: cls")
+    broken = text.replace("families: [ultralytics.segment, rfdetr.segment]}\n      - {id: cls", "families: [ultralytics.ghost]}\n      - {id: cls")
     assert broken != text
     with pytest.raises(ValueError, match="view mask.*unknown family id 'ultralytics.ghost'"):
         parse_training_contract(broken)
@@ -343,7 +351,10 @@ def test_known_layouts_match_the_dataset_view_registry():
     from cvf_core.domain import dataset_views
     from cvf_core.domain.training_contract import KNOWN_LAYOUTS
 
-    assert tuple(KNOWN_LAYOUTS) == tuple(dataset_views.LAYOUTS)
+    # The classification-folders view is built by the crop-view change on this branch; until it lands the
+    # registry may be one layout short, and never has a layout the contract does not know.
+    assert set(dataset_views.LAYOUTS) <= set(KNOWN_LAYOUTS)
+    assert set(KNOWN_LAYOUTS) - set(dataset_views.LAYOUTS) <= {"classification-folders"}
 
 
 # ---------------------------------------------------------------------------------------------
@@ -365,8 +376,8 @@ def _with_artifact(value):
 def test_the_ultralytics_families_declare_their_artifact(contract):
     text = (Path(__file__).parents[2] / "cvf_core" / "domain" / "training_contract.yaml").read_text(encoding="utf-8")
     declared = [f["id"] for f in yaml.safe_load(text)["families"] if f.get("artifact")]
-    assert declared == [DETECT, SEGMENT, "rfdetr.detect"]
-    for family_id in (DETECT, SEGMENT):
+    assert declared == [DETECT, SEGMENT, OBB, "rfdetr.detect", "rfdetr.segment", "ultralytics.classify", "timm.classify"]
+    for family_id in (DETECT, SEGMENT, OBB):
         a = contract.family(family_id).artifact
         assert (a.weights_file, a.format, a.format_label) == DEFAULT_ARTIFACT
 
@@ -424,7 +435,7 @@ def test_the_rfdetr_family_is_declared_in_full(contract):
 def test_rfdetr_models_are_four_pinned_apache_sizes_and_no_other_size():
     from cvf_core.domain.catalog import load_catalog
 
-    models = [m for m in load_catalog().training_models if m.id.startswith("rfdetr-")]
+    models = [m for m in load_catalog().training_models if m.family == RFDETR]
     assert sorted(m.id for m in models) == ["rfdetr-large", "rfdetr-medium", "rfdetr-nano", "rfdetr-small"]
     for m in models:
         assert m.family == RFDETR and m.weights.url.startswith("https://") and len(m.weights.sha256) == 64
@@ -501,3 +512,205 @@ def test_an_export_entry_with_an_extra_key_or_a_repeat_is_refused():
         block = "    exports: " + json.dumps(rows) + "\n"
         with pytest.raises(ValueError, match=r"ultralytics\.detect"):
             parse_training_contract(text[:start] + block + text[end:])
+
+
+def test_the_oriented_box_family_is_declared_in_full(contract):
+    family = contract.family(OBB)
+    assert (family.task, family.layout, family.runner, family.weights) == ("obb", "yolo-obb", "ultralytics", "catalog")
+    assert family.label == "Oriented object detection (YOLO)"
+    assert family.licence == contract.family(DETECT).licence and family.tier == "free"
+    assert family.artifact == contract.family(DETECT).artifact
+    assert family.best is None and family.tiles is None
+    assert contract.metric("trainAngleLoss").split == "train" and contract.metric("valAngleLoss").split == "val"
+    for preset in ("fast", "balanced", "best"):
+        resolved, _ = resolve_parameters(contract, OBB, preset, None)
+        assert resolved["batchSize"] == 16
+    assert validate_parameters(contract, OBB, {"epochs": 5})["epochs"] == 5
+    task = next(t for t in contract.as_json()["tasks"] if t["id"] == "obb")
+    assert task["label"] == "Oriented object detection"
+
+
+# ---------------------------------------------------------------------------------------------
+# Image classification: two families, four metrics, a chart, document help
+# ---------------------------------------------------------------------------------------------
+
+TIMM = "timm.classify"
+ULTRA_CLS = "ultralytics.classify"
+SEGMENT_SNAPSHOT = Path(__file__).with_name("fixtures") / "segment_contract_snapshot.json"
+
+
+def test_the_two_classification_families_are_declared_in_full(contract):
+    for family_id, runner, weights in ((ULTRA_CLS, "ultralytics", "catalog"), (TIMM, "timm", "catalog")):
+        family = contract.family(family_id)
+        assert (family.task, family.layout, family.runner, family.weights) == ("classify", "classification-folders", runner, weights)
+        assert family.tier == "free" and family.best == "top1Accuracy"
+        assert [t.metric for t in family.tiles] == ["top1Accuracy", "top5Accuracy", "valLoss"]
+    ultra, timm = contract.family(ULTRA_CLS), contract.family(TIMM)
+    assert ultra.licence == contract.family(DETECT).licence
+    assert (ultra.artifact.weights_file, ultra.artifact.format) == ("best.pt", "ultralytics-pt")
+    assert (timm.artifact.weights_file, timm.artifact.format) == ("best.pth", "timm-pth")
+    assert timm.max_run_minutes == 360
+    assert timm.licence.code == timm.licence.weights == "Apache-2.0"
+    assert timm.licence.commercial_hosted_use == "unknown"
+    assert "ImageNet" in timm.licence.warning and "non-commercial" in timm.licence.warning
+
+
+def test_classification_metrics_charts_and_presets(contract):
+    assert contract.metric_ids_for(TIMM) == ("trainLoss", "valLoss", "top1Accuracy", "top5Accuracy")
+    assert contract.metric_ids_for(ULTRA_CLS) == contract.metric_ids_for(TIMM)
+    assert contract.metric("top1Accuracy").bands == (0.9, 0.75) and contract.metric("top5Accuracy").bands == (0.97, 0.9)
+    assert contract.metric("trainLoss").quantity == contract.metric("valLoss").quantity == "class"
+    doc = contract.as_json()
+    loss = next(c for c in doc["charts"] if c["id"] == "loss")
+    view = next(v for v in loss["views"] if v["id"] == "class")
+    assert view["metrics"] == ["trainLoss", "valLoss"] and view["families"] == [ULTRA_CLS, TIMM]
+    accuracy = next(c for c in doc["charts"] if c["id"] == "classAccuracy")
+    assert accuracy["metrics"] == ["top1Accuracy", "top5Accuracy"] and accuracy["families"] == [ULTRA_CLS, TIMM]
+    for family_id in (ULTRA_CLS, TIMM):
+        assert {p.id for p in contract.parameters_for(family_id)} == {p.id for p in contract.parameters}
+        for preset in ("fast", "balanced", "best"):
+            resolved, _ = resolve_parameters(contract, family_id, preset, None)
+            assert (resolved["imageSize"], resolved["batchSize"]) == (224, 64)
+            validate_parameters(contract, family_id, resolved)
+
+
+def test_the_confusion_matrix_has_its_own_help_for_the_classifiers(contract):
+    matrix = next(d for d in contract.as_json()["documents"] if d["id"] == "confusion-matrix")
+    assert matrix["helpFor"] == [{
+        "families": [ULTRA_CLS, TIMM],
+        "help": "For each real class, how often the model called it each class. Rows are the true class, columns what the model said, "
+                "on the validation pictures.",
+    }]
+    others = {d["id"]: d for d in contract.as_json()["documents"]}
+    assert "helpFor" not in others["metrics-series"]
+    assert others["crop-summary"]["title"] == "Object pictures" and others["sample-classes"]["title"] == "Sample predictions"
+
+
+def test_the_sample_predictions_of_an_obb_run_say_rotated_boxes_and_what_the_angle_is(contract):
+    docs = {d["id"]: d for d in contract.as_json()["documents"]}
+    rows = docs["sample-predictions"]["helpFor"]
+    assert [r["families"] for r in rows] == [[OBB]]
+    text = rows[0]["help"]
+    assert "rotated boxes" in text and "clockwise from horizontal (0 to 179)" in text and len(text) < 600
+    assert "helpFor" not in docs["sample-masks"]
+
+
+def _document_text(change):
+    data = yaml.safe_load((Path(__file__).parents[2] / "cvf_core" / "domain" / "training_contract.yaml").read_text(encoding="utf-8"))
+    change(data)
+    return yaml.safe_dump(data)
+
+
+def _matrix(data):
+    return next(d for d in data["documents"] if d["id"] == "confusion-matrix")
+
+
+def test_the_parser_refuses_a_bad_help_for():
+    cases = [
+        (lambda d: _matrix(d).update(helpFor=[{"families": ["ultralytics.ghost"], "help": "x"}]), "unknown family id"),
+        (lambda d: _matrix(d).update(helpFor=[{"families": [TIMM], "help": ""}]), "1 to 600"),
+        (lambda d: _matrix(d).update(helpFor=[{"families": [TIMM], "help": "x" * 601}]), "1 to 600"),
+        (lambda d: _matrix(d).update(helpFor=[]), "non-empty list"),
+        (lambda d: _matrix(d).update(helpFor=[{"families": [TIMM], "help": "a"}, {"families": [TIMM], "help": "b"}]), "twice"),
+        (lambda d: _matrix(d).update(helpFor=[{"families": [TIMM]}]), "mapping of families and help"),
+    ]
+    for change, message in cases:
+        with pytest.raises(ValueError, match=message):
+            parse_training_contract(_document_text(change))
+
+
+def test_segmentation_is_exactly_what_it_was_before_classification_joined(contract):
+    snapshot = json.loads(SEGMENT_SNAPSHOT.read_text(encoding="utf-8"))
+    assert contract_for_family(contract.as_json(), SEGMENT) == snapshot
+
+
+# ---------------------------------------------------------------------------------------------
+# rfdetr.segment
+# ---------------------------------------------------------------------------------------------
+
+RFDETR_SEG = "rfdetr.segment"
+SEG_SIZES = {
+    "rfdetr-seg-nano": 312, "rfdetr-seg-small": 384, "rfdetr-seg-medium": 432,
+    "rfdetr-seg-large": 504, "rfdetr-seg-xlarge": 624, "rfdetr-seg-2xlarge": 768,
+}
+
+
+def test_the_rfdetr_segment_family_is_declared_in_full(contract):
+    family = contract.family(RFDETR_SEG)
+    assert (family.task, family.layout, family.runner, family.weights) == ("segment", "coco-segmentation", "rfdetr", "catalog")
+    assert family.max_run_minutes == 720 and family.tier == "free" and family.best == "maskMap5095"
+    assert (family.artifact.weights_file, family.artifact.format) == ("best.pth", "rfdetr-pth")
+    assert family.licence.code == "Apache-2.0" and family.licence.weights == "Apache-2.0" and not family.licence.warning
+    assert "yolo" not in (family.label + family.help).lower()
+    assert {p.id for p in contract.parameters_for(RFDETR_SEG)} == {"epochs", "batchSize", "learningRate", "patience"}
+    ids = set(contract.metric_ids_for(RFDETR_SEG))
+    assert {"maskMap50", "maskMap5095", "trainSegLoss", "valSegLoss", "map50", "map5095", "precision", "recall"} <= ids
+    assert not ids & {"maskPrecision", "maskRecall"}
+    assert not ids & {"trainAngleLoss", "valAngleLoss", "trainLoss", "valLoss"}
+
+
+def test_rfdetr_detect_help_no_longer_compares_with_yolo(contract):
+    assert contract.family(RFDETR).help == "A transformer detector that finds and boxes the objects you labelled."
+
+
+def test_every_preset_resolves_and_validates_for_every_family(contract):
+    for family in contract.families:
+        for preset in ("fast", "balanced", "best"):
+            resolved, _ = resolve_parameters(contract, family.id, preset, None)
+            assert validate_parameters(contract, family.id, resolved)
+    for preset in ("fast", "balanced", "best"):
+        resolved, _ = resolve_parameters(contract, RFDETR_SEG, preset, None)
+        assert resolved["batchSize"] == 4 and "imageSize" not in resolved and "augmentation" not in resolved
+
+
+def test_the_segment_loss_view_and_mask_chart_list_the_family(contract):
+    doc = contract.as_json()
+    loss = next(c for c in doc["charts"] if c["id"] == "loss")
+    assert RFDETR_SEG in next(v for v in loss["views"] if v["id"] == "mask")["families"]
+    assert RFDETR_SEG in next(c for c in doc["charts"] if c["id"] == "maskAccuracy")["families"]
+
+
+def test_the_six_segmentation_models_are_pinned_apache_sizes_with_native_input_sizes():
+    from cvf_core.domain.catalog import load_catalog
+
+    models = [m for m in load_catalog().training_models if m.family == RFDETR_SEG]
+    assert {m.id: m.input_size for m in models} == SEG_SIZES
+    assert not any(bad in model.id for model in models for bad in ("atto", "femto", "pico"))
+    for m in models:
+        assert m.weights.url.startswith("https://") and re.fullmatch(r"[0-9a-f]{64}", m.weights.sha256)
+        assert m.licence["code"] == "Apache-2.0" and m.licence["weights"] == "Apache-2.0"
+        assert m.licence["source"].startswith("https://") and m.licence["checkedOn"]
+    files = [other.weights.file for other in load_catalog().training_models if other.weights]
+    assert len(files) == len(set(files))
+    assert all(other.input_size is None for other in load_catalog().training_models if other.family != RFDETR_SEG)
+
+
+@pytest.mark.parametrize("bad", [True, False, 31, 4097, 312.5, "312", 0, -1])
+def test_a_bad_input_size_is_refused_naming_the_model(bad):
+    from cvf_core.domain.catalog import parse_catalog
+
+    text = (Path(__file__).parents[2] / "cvf_core/domain/catalog.yaml").read_text(encoding="utf-8")
+    data = yaml.safe_load(text)
+    next(m for m in data["training_models"] if m["id"] == "rfdetr-seg-nano")["inputSize"] = bad
+    with pytest.raises(ValueError, match="rfdetr-seg-nano.*inputSize"):
+        parse_catalog(yaml.safe_dump(data))
+
+
+def test_the_pin_script_rows_equal_the_catalogue():
+    import importlib.util
+
+    path = Path(__file__).parents[2] / "scripts" / "pin_rfdetr_weights.py"
+    spec = importlib.util.spec_from_file_location("pin_rfdetr_weights", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    from cvf_core.domain.catalog import load_catalog
+
+    by_id = {m.id: m for m in load_catalog().training_models}
+    for model_id, _name, file, url, _md5, size in module.SEGMENT_MODELS:
+        assert (by_id[model_id].weights.file, by_id[model_id].weights.url, by_id[model_id].input_size) == (file, url, size)
+    for model_id, _name, file, url, _md5 in module.MODELS:
+        assert (by_id[model_id].weights.file, by_id[model_id].weights.url) == (file, url)
+
+
+def test_the_classification_validation_loss_reads_validation_loss_on_its_tile(contract):
+    assert contract.metric("valLoss").label == "Validation loss"

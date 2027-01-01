@@ -91,6 +91,8 @@ TUNABLES: tuple[Tunable, ...] = (
             "Most tracking, re-anchor and training runs one user can have queued or running at once. 0 means no limit.", 0, 1000, "api"),
     Tunable("model_export_daily_cloud_limit", "MODEL_EXPORT_DAILY_CLOUD_LIMIT", "int", 10,
             "Most model exports one user can start per day on the cloud workers. 0 means no cloud exports.", 0, 1000, "api"),
+    Tunable("model_evaluation_max_frames", "MODEL_EVALUATION_MAX_FRAMES", "int", 5000,
+            "Most frames one model evaluation scores. A larger split is sampled evenly down to this many.", 1, 20000, "api,worker"),
     Tunable("publish_max_concurrent_per_user", "PUBLISH_MAX_CONCURRENT_PER_USER", "int", 1,
             "Most dataset-version builds one user can have running at once; further publishes wait in a queue. "
             "Other users are not delayed by this limit. 0 means no limit.", 0, 1000, "api"),
@@ -102,12 +104,22 @@ TUNABLES: tuple[Tunable, ...] = (
             "Failed dataset-health attempts after which a version is not checked again until the cause is fixed.", 1, 100, "api"),
     Tunable("health_max_seconds", "HEALTH_MAX_SECONDS", "int", 1200,
             "Wall-clock limit of one dataset-health check (decoding the video is most of it).", 60, 7200, "worker"),
+    Tunable("health_max_staged_files", "HEALTH_MAX_STAGED_FILES", "int", 50_000,
+            "Most files one dataset-health check stages from a dataset version; a larger version is refused before anything is downloaded.", 100, 1_000_000, "worker"),
+    Tunable("health_max_staged_bytes", "HEALTH_MAX_STAGED_BYTES", "int", 512 * 1024**2,
+            "Most bytes one dataset-health check stages from a dataset version; a larger version is refused before anything is downloaded.", 1024**2, 16 * 1024**3, "worker"),
     Tunable("publish_copy_workers", "PUBLISH_COPY_WORKERS", "int", 16,
             "Storage requests a dataset-version build runs side by side (one per frame: read, write and copy its masks). "
             "The build waits on storage, not the CPU, so more is faster until the storage account throttles.", 1, 64, "api"),
     Tunable("staging_transfer_concurrency", "STAGING_TRANSFER_CONCURRENCY", "int", 16,
             "Blob transfers the staging area (stage_prefix, publish_directory) runs side by side. "
             "The transfers wait on storage, not the CPU, so more is faster until the storage account throttles.", 1, 64, "api,worker"),
+    Tunable("staging_dataset_max_bytes", "STAGING_DATASET_MAX_BYTES", "int", 2 * 1024**3,
+            "Most bytes the API stages for one dataset; a larger dataset is refused before anything is downloaded. "
+            "It limits what the API stages locally, not what the workers read. 0 means no limit.", 0, 1024**4, "api"),
+    Tunable("staging_dataset_max_files", "STAGING_DATASET_MAX_FILES", "int", 20000,
+            "Most files the API stages for one dataset; a larger dataset is refused before anything is downloaded. "
+            "It limits what the API stages locally, not what the workers read. 0 means no limit.", 0, 10_000_000, "api"),
     Tunable("dispatch_reconcile_interval_seconds", "DISPATCH_RECONCILE_INTERVAL_SECONDS", "int", 60,
             "How often the reconciler repairs expired leases and lost messages. 0 disables it.", 0, 3600, "api"),
     Tunable("job_requests_container", "JOB_REQUESTS_CONTAINER", "str", "job-requests",

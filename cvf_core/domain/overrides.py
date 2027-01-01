@@ -26,7 +26,8 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from PIL import Image
+
+from cvf_core.domain.mask_io import read_mask
 
 OVERRIDES_FILENAME = "box_overrides.json"
 
@@ -170,14 +171,18 @@ MASK_FOREGROUND_THRESHOLD = 0
 def _mask_bbox(mask_path: Path) -> tuple[int, int, int, int] | None:
     """Pixel bbox ``(x1, y1, x2, y2)`` (x2/y2 exclusive) of a mask PNG.
 
-    Same math as ``mask_to_bbox`` in ``workers/common.py``.
+    Same math as ``mask_to_bbox`` in ``workers/common.py``. None for an empty mask and for one that
+    ``mask_io.read_mask`` finds unusable (over the caps, not a PNG, not mode 1/L/P).
     """
-    with Image.open(mask_path) as image:
-        mask = np.asarray(image)
-    ys, xs = np.where(mask > MASK_FOREGROUND_THRESHOLD)
+    mask = read_mask(mask_path)
+    if mask is None:
+        return None
+    foreground = mask > MASK_FOREGROUND_THRESHOLD
+    xs = np.flatnonzero(foreground.any(axis=0))
     if len(xs) == 0:
         return None
-    return (int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1)
+    ys = np.flatnonzero(foreground.any(axis=1))
+    return (int(xs[0]), int(ys[0]), int(xs[-1]) + 1, int(ys[-1]) + 1)
 
 
 def _yolo_line(class_id: int, bbox: tuple[float, float, float, float], width: int, height: int) -> str:
@@ -266,8 +271,9 @@ def apply_frame_overrides(
     output is byte-identical to the existing label file. Returns the label
     text (the caller decides where to write it).
 
-    Raises ``ValueError`` when a mask or its class metadata is missing and
-    the frame cannot be rebuilt.
+    Returns an empty string, so the caller leaves the frame out, when an
+    object with an override has a mask that cannot be used (unreadable,
+    over the size caps or empty).
     """
     dataset_dir = Path(dataset_dir)
     frame_name = f"{int(frame):06d}"
@@ -288,6 +294,7 @@ def apply_frame_overrides(
     # Pre-compute each mask's current pixel box once (the expensive part:
     # one PNG decode per object on this frame).
     mask_boxes: dict[int, tuple[int, int, int, int]] = {}
+    unusable: set[int] = set()
     for mask_path in sorted(masks_dir.glob(f"{frame_name}_obj*.png")):
         match = _MASK_NAME.match(mask_path.name)
         if match is None:
@@ -298,6 +305,13 @@ def apply_frame_overrides(
         bbox = _mask_bbox(mask_path)
         if bbox is not None:
             mask_boxes[object_id] = bbox
+        else:
+            unusable.add(object_id)
+
+    # An edit for an object whose mask cannot be read cannot be applied, and its label line would
+    # go out unedited. Leave the whole frame out, as when none of its edits can be applied.
+    if any(str(object_id) in overrides_for_frame for object_id in unusable):
+        return ""
 
     def _matches_line(bbox: tuple[int, int, int, int], cx: float, cy: float, bw: float, bh: float) -> bool:
         """Whether a mask's pixel box produced this label line.

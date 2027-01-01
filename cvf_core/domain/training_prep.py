@@ -15,6 +15,7 @@ from typing import Any
 import yaml
 
 from cvf_core.domain.exclusions import Exclusions, load_exclusions
+from cvf_core.domain.image_size import first_image_size
 from cvf_core.domain.overrides import apply_frame_overrides, load_box_overrides
 from cvf_core.domain.training_images import ensure_train_val_split, materialize_training_images
 
@@ -97,13 +98,9 @@ def write_training_data_yaml(data_dir: Path, dataset_dir: Path) -> Path:
 def preview_size(dataset_dir: Path) -> tuple[int, int]:
     """Frame size from the first preview image, or ``(0, 0)`` when unknown."""
     previews = dataset_dir / "previews"
-    first = next(iter(sorted(previews.glob("*.jpg"))), None) if previews.is_dir() else None
-    if first is None:
+    if not previews.is_dir():
         return 0, 0
-    from PIL import Image
-
-    with Image.open(first) as img:
-        return img.size
+    return first_image_size(sorted(previews.glob("*.jpg"))) or (0, 0)
 
 
 def effective_label_text(

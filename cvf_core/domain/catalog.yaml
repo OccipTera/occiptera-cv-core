@@ -30,36 +30,116 @@ tracking_models:
     sha256: 7402e0d864fa82708a20fbd15bc84245c2f26dff0eb43a4b5b93452deb34be69
     config: configs/sam2.1/sam2.1_hiera_t.yaml
 
-# YOLO base models available for fine-tuning in the training worker image. A model of a family that takes
-# 'weights: catalog' also carries weights: {file, url, sha256} (https url, pinned digest).
+# Base models available for fine-tuning. A model of a family that takes 'weights: catalog' also carries
+# weights: {file, url, sha256} (https url, pinned digest). Every Ultralytics model pins its file in the
+# ultralytics/assets release v8.4.0 (the release that holds the yolo26 files); recompute the digest when a
+# model is added. A timm model pins a Hugging Face commit; refresh the pins with scripts/pin_timm_weights.py.
 training_models:
   - id: yolo26n
     name: yolo26n
     family: ultralytics.detect
+    weights:
+      file: yolo26n.pt
+      url: https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26n.pt
+      sha256: 9b09cc8bf347f0fc8a5f7657480587f25db09b34bf33b0652110fb03a8ad4fef
   - id: yolo26s
     name: yolo26s
     family: ultralytics.detect
+    weights:
+      file: yolo26s.pt
+      url: https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26s.pt
+      sha256: 646f8bc3fe0a656803d95c294f7852321748cb29d13466a1af8862e2db384a1b
   - id: yolo26m
     name: yolo26m
     family: ultralytics.detect
+    weights:
+      file: yolo26m.pt
+      url: https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26m.pt
+      sha256: 401cea9ab23ad19246ff7744859816bc599f350e93c9dd30367b6f0a0745d0b7
   - id: yolov8n
     name: yolov8n
     family: ultralytics.detect
+    weights:
+      file: yolov8n.pt
+      url: https://github.com/ultralytics/assets/releases/download/v8.4.0/yolov8n.pt
+      sha256: f59b3d833e2ff32e194b5bb8e08d211dc7c5bdf144b90d2c8412c47ccfc83b36
   - id: yolov8s
     name: yolov8s
     family: ultralytics.detect
+    weights:
+      file: yolov8s.pt
+      url: https://github.com/ultralytics/assets/releases/download/v8.4.0/yolov8s.pt
+      sha256: 1f47a78bf100391c2a140b7ac73a1caae18c32779be7d310658112f7ac9aa78a
   - id: yolov8m
     name: yolov8m
     family: ultralytics.detect
+    weights:
+      file: yolov8m.pt
+      url: https://github.com/ultralytics/assets/releases/download/v8.4.0/yolov8m.pt
+      sha256: 5d4a90cdc7a21786cc59cd19778e9eafff836df9e2da32524737c7ee6efe4fe5
   - id: yolo26n-seg
     name: yolo26n-seg
     family: ultralytics.segment
+    weights:
+      file: yolo26n-seg.pt
+      url: https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26n-seg.pt
+      sha256: 361fbfabab285c3237700b6bb91d7ecfa602cd945fffda8dbe1242829b71e73f
   - id: yolo26s-seg
     name: yolo26s-seg
     family: ultralytics.segment
+    weights:
+      file: yolo26s-seg.pt
+      url: https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26s-seg.pt
+      sha256: 3da1d83e31caec96f9300eb4064f4f62882c133c7c264d63dfe61a7c197837a4
   - id: yolo26m-seg
     name: yolo26m-seg
     family: ultralytics.segment
+    weights:
+      file: yolo26m-seg.pt
+      url: https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26m-seg.pt
+      sha256: 16b636f04e8fb6a325b3370f22dc5e5535ff473e384f4d041fd28d788f6ee9f5
+  - id: yolo26n-obb
+    name: yolo26n-obb
+    family: ultralytics.obb
+    weights:
+      file: yolo26n-obb.pt
+      url: https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26n-obb.pt
+      sha256: 6f51c78197aacda4a33be77294065a9001675fb893f56227a179731b53dbd2b0
+  - id: yolo26s-obb
+    name: yolo26s-obb
+    family: ultralytics.obb
+    weights:
+      file: yolo26s-obb.pt
+      url: https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26s-obb.pt
+      sha256: 38dbd72ef6804f9bbbea7ad20f486e6ca6e093c8cd9bc857207a846565bd6e0b
+  - id: yolo26m-obb
+    name: yolo26m-obb
+    family: ultralytics.obb
+    weights:
+      file: yolo26m-obb.pt
+      url: https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26m-obb.pt
+      sha256: 23e0630f66857cf4b87535f6e705b065f1e8a33603640b8e61ace85b75312903
+  - id: yolo26n-cls
+    name: yolo26n-cls
+    family: ultralytics.classify
+    weights:
+      file: yolo26n-cls.pt
+      url: https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26n-cls.pt
+      sha256: 0dd6f8dbc448870ac98a3cbb7156f923f7ce21fed3755d4019169ffffd279e81
+  - id: yolo26s-cls
+    name: yolo26s-cls
+    family: ultralytics.classify
+    weights:
+      file: yolo26s-cls.pt
+      url: https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26s-cls.pt
+      sha256: 816790029d5df3fef358f03c8144b96339d8824ee25577aeda8be0963e5c5f09
+  - id: yolo26m-cls
+    name: yolo26m-cls
+    family: ultralytics.classify
+    weights:
+      file: yolo26m-cls.pt
+      url: https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26m-cls.pt
+      sha256: 9f6546f33a70d910e2cd6dcca5265c4617b5670b19a1f287c39e99258bade01a
   - id: rfdetr-nano
     name: RF-DETR Nano
     family: rfdetr.detect
@@ -88,3 +168,81 @@ training_models:
       file: rf-detr-large-2026.pth
       url: https://repo.roboflow.com/rfdetr/rf-detr-large-2026.pth
       sha256: 0f4e20e19a99c0f8a62b5685f57f6c8b5c371c59081feda6752a0561a79ccf38
+  - id: rfdetr-seg-nano
+    name: RF-DETR Seg Nano
+    family: rfdetr.segment
+    weights:
+      file: rf-detr-seg-nano.pt
+      url: https://repo.roboflow.com/rfdetr/rf-detr-seg-n-ft.pth
+      sha256: a44613a4ecd6b5ba61a62002c600b0b6cb7a9da2936a45317ec4b62c635fb99b
+    licence: {code: Apache-2.0, weights: Apache-2.0, source: https://github.com/roboflow/rf-detr#license, checkedOn: 2026-12-22}
+    inputSize: 312
+  - id: rfdetr-seg-small
+    name: RF-DETR Seg Small
+    family: rfdetr.segment
+    weights:
+      file: rf-detr-seg-small.pt
+      url: https://repo.roboflow.com/rfdetr/rf-detr-seg-s-ft.pth
+      sha256: 6de3da31b2572cac214a1c76cce4a92a13966d56390ac2b3a3de9a8dc2b2bca3
+    licence: {code: Apache-2.0, weights: Apache-2.0, source: https://github.com/roboflow/rf-detr#license, checkedOn: 2026-12-22}
+    inputSize: 384
+  - id: rfdetr-seg-medium
+    name: RF-DETR Seg Medium
+    family: rfdetr.segment
+    weights:
+      file: rf-detr-seg-medium.pt
+      url: https://repo.roboflow.com/rfdetr/rf-detr-seg-m-ft.pth
+      sha256: 3ad325094735f431aee9962a8d204d68eb5bfc393d53e7e836e70998fef5ea58
+    licence: {code: Apache-2.0, weights: Apache-2.0, source: https://github.com/roboflow/rf-detr#license, checkedOn: 2026-12-22}
+    inputSize: 432
+  - id: rfdetr-seg-large
+    name: RF-DETR Seg Large
+    family: rfdetr.segment
+    weights:
+      file: rf-detr-seg-large.pt
+      url: https://repo.roboflow.com/rfdetr/rf-detr-seg-l-ft.pth
+      sha256: ca7b7c630ba22496067cc4f034c4e70c8e47fd7adcea04c3a49aa8c1755cbe6b
+    licence: {code: Apache-2.0, weights: Apache-2.0, source: https://github.com/roboflow/rf-detr#license, checkedOn: 2026-12-22}
+    inputSize: 504
+  - id: rfdetr-seg-xlarge
+    name: RF-DETR Seg XLarge
+    family: rfdetr.segment
+    weights:
+      file: rf-detr-seg-xlarge.pt
+      url: https://repo.roboflow.com/rfdetr/rf-detr-seg-xl-ft.pth
+      sha256: 77d67f2b8033fbb25e23f29c22c02a8f677b3939687e9a1a5fdde3765f33f423
+    licence: {code: Apache-2.0, weights: Apache-2.0, source: https://github.com/roboflow/rf-detr#license, checkedOn: 2026-12-22}
+    inputSize: 624
+  - id: rfdetr-seg-2xlarge
+    name: RF-DETR Seg 2XLarge
+    family: rfdetr.segment
+    weights:
+      file: rf-detr-seg-xxlarge.pt
+      url: https://repo.roboflow.com/rfdetr/rf-detr-seg-2xl-ft.pth
+      sha256: f6e06ac5ebafd3f9f6f01c55a7f53b8785a1697037063a6adeb737c4c6ce4838
+    licence: {code: Apache-2.0, weights: Apache-2.0, source: https://github.com/roboflow/rf-detr#license, checkedOn: 2026-12-22}
+    inputSize: 768
+  - id: timm-efficientnet-b0
+    name: EfficientNet-B0 (timm)
+    family: timm.classify
+    weights:
+      file: efficientnet_b0.ra_in1k.safetensors
+      url: https://huggingface.co/timm/efficientnet_b0.ra_in1k/resolve/1b5383e5f79cc0f7fc067e372f8f26a5fa73f26a/model.safetensors
+      sha256: d569899762ea9b1384ee07f4af64805cf8caa1c55f9253ebb1080dc40e87a2cd
+    licence: {weights: Apache-2.0, source: https://huggingface.co/timm/efficientnet_b0.ra_in1k, checkedOn: 2026-12-24}
+  - id: timm-convnext-tiny
+    name: ConvNeXt-Tiny (timm)
+    family: timm.classify
+    weights:
+      file: convnext_tiny.fb_in22k_ft_in1k.safetensors
+      url: https://huggingface.co/timm/convnext_tiny.fb_in22k_ft_in1k/resolve/bc48a87f119bae1b06418f5340bfa97ef75d4609/model.safetensors
+      sha256: 77b619e187de71bce58721689da0c009e84cc20677293d7d43105307e34d868a
+    licence: {weights: Apache-2.0, source: https://huggingface.co/timm/convnext_tiny.fb_in22k_ft_in1k, checkedOn: 2026-12-24}
+  - id: timm-vit-small
+    name: ViT-Small (timm)
+    family: timm.classify
+    weights:
+      file: vit_small_patch16_224.augreg_in21k_ft_in1k.safetensors
+      url: https://huggingface.co/timm/vit_small_patch16_224.augreg_in21k_ft_in1k/resolve/7e2c55630205e1266030f18370f4c6ed1a514b52/model.safetensors
+      sha256: 79c03c635cdfd798a364a9d8c4e5c0b7255b975ea2c9616046d4f77ab01435aa
+    licence: {weights: Apache-2.0, source: https://huggingface.co/timm/vit_small_patch16_224.augreg_in21k_ft_in1k, checkedOn: 2026-12-24}

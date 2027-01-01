@@ -72,11 +72,48 @@
       "title": "Sample predictions"
     }
   ],
+  "evaluation": {
+    "classNotice": "Only classes the model and this version share are scored. The others are listed with what was found.",
+    "confusion": "Counted at {confidence} confidence; a box counts as found when it overlaps a labelled box by at least 50%.",
+    "help": "Score a model you trained on the frames of this version, to see how well it finds your objects and where it goes wrong.",
+    "overlapNotes": {
+      "sameVersion": "The model trained on these frames, so the scores will look better than they are.",
+      "sameVideo": "This version comes from the same video the model trained on, so some frames may be ones it has seen."
+    },
+    "splits": [
+      {
+        "help": "Frames the version held back for checking, which a model trained on this version has not studied.",
+        "id": "val",
+        "label": "Validation"
+      },
+      {
+        "help": "Frames a model trained on this version studied.",
+        "id": "train",
+        "label": "Training"
+      },
+      {
+        "help": "Every labelled frame of this version, training and validation together.",
+        "id": "all",
+        "label": "All frames"
+      }
+    ],
+    "title": "Evaluate a model",
+    "worstFramesHelp": "The frames with the most misses and false alarms, with the labelled boxes and the model's boxes drawn on each."
+  },
   "family": {
     "artifact": {
       "format": "ultralytics-pt",
       "formatLabel": "PyTorch weights (Ultralytics)",
       "weightsFile": "best.pt"
+    },
+    "evaluation": {
+      "metrics": [
+        "precision",
+        "recall",
+        "map50",
+        "map5095"
+      ],
+      "predictor": "ultralytics"
     },
     "exports": [
       {

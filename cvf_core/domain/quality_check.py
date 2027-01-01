@@ -34,8 +34,9 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from PIL import Image
 
+from cvf_core.domain.image_size import first_image_size
+from cvf_core.domain.mask_io import read_mask
 from cvf_core.domain.overrides import MASK_FOREGROUND_THRESHOLD
 from cvf_core.settings.tunables import get_tunables
 
@@ -50,14 +51,9 @@ AREA_CHANGE_RATIO = get_tunables().qc_area_change_ratio       # >60% area change
 
 def _read_mask(path: Path) -> dict[str, Any] | None:
     """Read a mask image and compute basic stats, or ``None`` if unreadable."""
-    try:
-        with Image.open(path) as img:
-            arr = np.asarray(img)
-    except Exception:  # noqa: BLE001 - malformed/unsupported image
+    arr = read_mask(path)
+    if arr is None:
         return None
-
-    if arr.ndim != 2:
-        arr = arr[..., 0]
 
     mask = arr > MASK_FOREGROUND_THRESHOLD
     pixels = int(mask.sum())
@@ -314,9 +310,12 @@ def _rebuild_frame_label_from_masks(
             class_id = class_by_object.get(mask_object_id)
             if class_id is None:
                 continue
-            with Image.open(mask_path) as image:
-                mask = np.asarray(image) > 0
-            ys, xs = np.where(mask)
+            array = read_mask(mask_path)
+            if array is None:
+                continue
+            mask = array > 0
+            xs = np.flatnonzero(mask.any(axis=0))
+            ys = np.flatnonzero(mask.any(axis=1))
         except (OSError, ValueError, IndexError, KeyError):
             continue
         if not len(xs):
@@ -403,11 +402,7 @@ def perform_quality_check(
 
     frame_size: tuple[int, int] | None = None
     if previews_dir.is_dir():
-        for preview_path in sorted(previews_dir.iterdir()):
-            if preview_path.is_file():
-                with Image.open(preview_path) as img:
-                    frame_size = (img.width, img.height)
-                break
+        frame_size = first_image_size(p for p in sorted(previews_dir.iterdir()) if p.is_file())
 
     # List the masks directory once and group by frame; passing each frame's
     # masks in (instead of re-listing the directory per frame) keeps the check
