@@ -63,6 +63,8 @@ class TrainingModel:
     licence: dict[str, Any] | None = None
     # The square size (pixels) the model works at natively, when the family does not let the user pick one.
     input_size: int | None = None
+    # A short size hint comparing the models of one family by size only (optional, 1 to 60 characters).
+    hint: str | None = None
 
 
 @dataclass(frozen=True)
@@ -157,6 +159,15 @@ def _input_size(entry: dict[str, Any]) -> int | None:
     return raw
 
 
+def _hint(entry: dict[str, Any]) -> str | None:
+    raw = entry.get("hint")
+    if raw is None:
+        return None
+    if not isinstance(raw, str) or not raw.strip() or len(raw) > 60 or not raw.isprintable():
+        raise ValueError(f"catalog.yaml: training model {entry['id']!r}: 'hint' must be plain text of 1 to 60 characters")
+    return raw
+
+
 def _check_timm_weights(model: TrainingModel) -> None:
     where = f"catalog.yaml: training model {model.id!r}"
     if model.weights is None:
@@ -190,6 +201,7 @@ def parse_catalog(text: str, contract: TrainingContract | None = None) -> Catalo
             tier=(parse_tier(e["tier"], f"catalog.yaml: training model {e['id']!r}") if e.get("tier") is not None else None),
             licence=_licence_override(e),
             input_size=_input_size(e),
+            hint=_hint(e),
         )
         for e in _entries(data.get("training_models"), "training_models", ("id", "name"))
     )
